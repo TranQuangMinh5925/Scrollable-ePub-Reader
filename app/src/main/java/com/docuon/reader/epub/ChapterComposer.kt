@@ -25,8 +25,17 @@ class ChapterComposer(private val zip: ZipFile) {
         val bodyParts = StringBuilder()
 
         for (partPath in chapter.spineItems) {
-            val entry = zip.getEntry(partPath) ?: continue
-            val raw = zip.getInputStream(entry).use { it.bufferedReader(Charsets.UTF_8).readText() }
+            if (isImagePath(partPath)) {
+                val imgUrl = escapeAttr(toBookUrl(partPath, null))
+                bodyParts.append("""<div class="dc-part"><img src="$imgUrl"/></div>""")
+                bodyParts.append('\n')
+                continue
+            }
+
+            val raw = synchronized(zip) {
+                val entry = zip.getEntry(partPath) ?: return@synchronized null
+                zip.getInputStream(entry).use { it.bufferedReader(Charsets.UTF_8).readText() }
+            } ?: continue
             val doc = Jsoup.parse(raw, "", Parser.htmlParser())
 
             for (link in doc.select("link[rel~=stylesheet][href]")) {
@@ -38,10 +47,13 @@ class ChapterComposer(private val zip: ZipFile) {
             }
             for (styleEl in doc.select("style")) {
                 val css = styleEl.data()
-                if (css.isNotBlank()) inlineStyles += css
+                if (css.isNotBlank()) {
+                    inlineStyles += css.replace(Regex("</style", RegexOption.IGNORE_CASE), "<\\/style")
+                }
             }
 
             val body = doc.body()
+            sanitizeBody(body)
             rewriteUrls(body, partPath)
             bodyParts.append("<div class=\"dc-part\">")
             bodyParts.append(body.html())
@@ -118,6 +130,11 @@ class ChapterComposer(private val zip: ZipFile) {
                   apply();
                   setTimeout(function() { apply(); restoring = false; }, 120);
                 };
+                window.dcScrollToFragment = function(id) {
+                  if (!id) return;
+                  var target = document.getElementById(id) || document.getElementsByName(id)[0];
+                  if (target && target.scrollIntoView) target.scrollIntoView();
+                };
                 window.dcSetStyle = function(css) {
                   var el = document.getElementById('dc-style');
                   if (el) el.textContent = css;
@@ -129,6 +146,23 @@ class ChapterComposer(private val zip: ZipFile) {
         """.trimIndent()
     }
 
+    private fun sanitizeBody(body: Element) {
+        body.select("script, iframe, object, embed").remove()
+        for (el in body.allElements) {
+            val attrsToRemove = mutableListOf<String>()
+            for (attr in el.attributes()) {
+                val key = attr.key.lowercase()
+                val value = attr.value.trim().lowercase()
+                if (key.startsWith("on") || value.startsWith("javascript:")) {
+                    attrsToRemove += attr.key
+                }
+            }
+            for (key in attrsToRemove) {
+                el.removeAttr(key)
+            }
+        }
+    }
+
     private fun rewriteUrls(root: Element, partPath: String) {
         val attrs = listOf("src", "href", "xlink:href", "poster")
         for (el in root.allElements) {
@@ -138,9 +172,16 @@ class ChapterComposer(private val zip: ZipFile) {
                 if (raw.isEmpty() || raw.startsWith("#") || isExternalOrSpecial(raw)) continue
                 val (pathOnly, fragment) = PathUtil.splitFragment(raw)
                 val resolved = PathUtil.resolve(partPath, pathOnly)
-                val keepFragment = if (attr == "href") fragment else null
+                val keepFragment = if (attr == "href" || attr == "xlink:href") fragment else null
                 el.attr(attr, toBookUrl(resolved, keepFragment))
             }
+        }
+    }
+
+    private fun isImagePath(path: String): Boolean {
+        return when (path.substringAfterLast('.', "").lowercase()) {
+            "jpg", "jpeg", "png", "gif", "webp", "svg" -> true
+            else -> false
         }
     }
 
@@ -156,7 +197,10 @@ class ChapterComposer(private val zip: ZipFile) {
 
     private fun toBookUrl(zipPath: String, fragment: String?): String {
         val encodedPath = zipPath.split('/').joinToString("/") { seg ->
-            seg.replace("%", "%25").replace(" ", "%20").replace("#", "%23")
+            seg.replace("%", "%25")
+                .replace(" ", "%20")
+                .replace("#", "%23")
+                .replace("?", "%3F")
         }
         return if (fragment != null) {
             "$ORIGIN/book/$encodedPath#$fragment"
@@ -236,7 +280,7 @@ class ChapterComposer(private val zip: ZipFile) {
                   margin: 0;
                   padding: 0;
                 }
-                img, svg, image {
+                img, svg {
                   max-width: 100% !important;
                   height: auto !important;
                   display: block;

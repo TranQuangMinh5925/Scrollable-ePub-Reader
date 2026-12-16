@@ -235,4 +235,71 @@ class EpubParserTest {
         assertNotNull("Tranh minh họa not found", art)
         assertEquals(6, art!!.spineItems.size)
     }
+
+    @Test
+    fun parsesPrefixedOpfAndNcx() {
+        val file = TestEpubBuilder.buildText(
+            tmp.newFile("prefixed.epub"),
+            mapOf(
+                "META-INF/container.xml" to TestEpubBuilder.containerXml("OEBPS/content.opf"),
+                "OEBPS/content.opf" to """
+                    <opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0">
+                      <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:title>Prefixed Book</dc:title>
+                      </opf:metadata>
+                      <opf:manifest>
+                        <opf:item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                        <opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+                      </opf:manifest>
+                      <opf:spine toc="ncx">
+                        <opf:itemref idref="c1"/>
+                      </opf:spine>
+                    </opf:package>
+                """.trimIndent(),
+                "OEBPS/toc.ncx" to """
+                    <ncx:ncx xmlns:ncx="http://www.daisy.org/z3986/2005/ncx/">
+                      <ncx:navMap>
+                        <ncx:navPoint id="n1">
+                          <ncx:navLabel><ncx:text>Chương 1</ncx:text></ncx:navLabel>
+                          <ncx:content src="c1.xhtml"/>
+                        </ncx:navPoint>
+                      </ncx:navMap>
+                    </ncx:ncx>
+                """.trimIndent(),
+                "OEBPS/c1.xhtml" to "<html><body>ok</body></html>",
+            )
+        )
+        val book = EpubParser.parse(file)
+        assertEquals("Prefixed Book", book.title)
+        assertEquals(1, book.chapters.size)
+        assertEquals("Chương 1", book.chapters[0].title)
+    }
+
+    @Test
+    fun parsesWrappedNavLinks() {
+        val file = TestEpubBuilder.buildText(
+            tmp.newFile("wrapped_nav.epub"),
+            mapOf(
+                "META-INF/container.xml" to TestEpubBuilder.containerXml("package.opf"),
+                "package.opf" to """
+                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Nav</dc:title></metadata>
+                      <manifest>
+                        <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                        <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+                      </manifest>
+                      <spine><itemref idref="c1"/></spine>
+                    </package>
+                """.trimIndent(),
+                "nav.xhtml" to """
+                    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                      <body><nav epub:type="toc"><ol><li><span><a href="c1.xhtml">Chương bọc span</a></span></li></ol></nav></body>
+                    </html>
+                """.trimIndent(),
+                "c1.xhtml" to "<html><body>ok</body></html>",
+            )
+        )
+        val book = EpubParser.parse(file)
+        assertEquals("Chương bọc span", book.chapters[0].title)
+    }
 }

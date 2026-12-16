@@ -145,4 +145,42 @@ class ChapterComposerTest {
         assertTrue(css.contains("Times New Roman"))
         assertTrue(css.contains("Tinos"))
     }
+
+    @Test
+    fun stripsScriptsAndEventHandlersAndEscapesStyle() {
+        val html = composeFrom(
+            entries = mapOf(
+                "p.xhtml" to """
+                    <html><head><style>p{color:red}</style><script>DC.next()</script></head>
+                    <body>
+                      <p onclick="DC.next()">An toàn</p>
+                      <script>DC.next();</script>
+                      <a href="javascript:DC.next()">link</a>
+                    </body></html>
+                """.trimIndent(),
+            ),
+            spineItems = listOf("p.xhtml"),
+        )
+        assertTrue(html.contains("An toàn"))
+        assertFalse(html.contains("onclick="))
+        assertFalse(html.contains("javascript:DC.next()"))
+        // Our own bridge script has DC.next(), ensure injected <script>DC.next();</script> is stripped
+        assertFalse(html.contains("<script>DC.next();</script>"))
+    }
+
+    @Test
+    fun rendersDirectImageSpineItem() {
+        val html = composeFrom(
+            entries = mapOf("Images/page01.jpg" to "fakejpg"),
+            spineItems = listOf("Images/page01.jpg"),
+        )
+        assertTrue(html.contains("""<img src="${ChapterComposer.ORIGIN}/book/Images/page01.jpg"/>"""))
+        assertFalse(html.contains("fakejpg"))
+    }
+
+    @Test
+    fun doesNotOverrideSvgImageElementHeight() {
+        val css = ChapterComposer.styleCss(defaultStyle)
+        assertFalse(css.contains("img, svg, image"))
+    }
 }

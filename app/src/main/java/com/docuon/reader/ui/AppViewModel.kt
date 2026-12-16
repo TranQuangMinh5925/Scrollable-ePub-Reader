@@ -3,6 +3,8 @@ package com.docuon.reader.ui
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.docuon.reader.DocCuonApp
 import com.docuon.reader.data.BookEntry
@@ -26,6 +28,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _importErrors = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val importErrors: SharedFlow<Unit> = _importErrors.asSharedFlow()
+
+    val readerViewModelStoreOwner: ViewModelStoreOwner = object : ViewModelStoreOwner {
+        override val viewModelStore: ViewModelStore = ViewModelStore()
+    }
+
+    fun clearReader() {
+        readerViewModelStoreOwner.viewModelStore.clear()
+    }
 
     fun importBook(uri: Uri, onImported: (BookEntry) -> Unit) {
         if (_isImporting.value) return
@@ -54,5 +64,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             docApp.libraryStore.touchOpened(bookId)
         }
+    }
+
+    override fun onCleared() {
+        readerViewModelStoreOwner.viewModelStore.clear()
+        super.onCleared()
     }
 }

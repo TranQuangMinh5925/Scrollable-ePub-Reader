@@ -56,4 +56,15 @@ class LibraryStoreTest {
         val store = LibraryStore(file)
         assertTrue(store.books.value.isEmpty())
     }
+
+    @Test
+    fun nanProgressDoesNotCrashOrCorrupt() {
+        val file = tmp.newFile("library_nan.json")
+        val store = LibraryStore(file)
+        store.upsert(entry("a", 10L))
+        store.saveProgress("a", chapter = 2, progress = Float.NaN)
+        val reloaded = LibraryStore(file)
+        assertEquals(2, reloaded.get("a")!!.chapterIndex)
+        assertEquals(0f, reloaded.get("a")!!.progress, 0.0001f)
+    }
 }

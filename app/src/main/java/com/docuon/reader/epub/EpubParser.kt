@@ -22,7 +22,8 @@ object EpubParser {
             val containerXml = readEntryText(z, "META-INF/container.xml")
                 ?: throw EpubException("Thiếu META-INF/container.xml")
             val containerDoc = Jsoup.parse(containerXml, "", Parser.xmlParser())
-            val opfPath = containerDoc.selectFirst("rootfile[full-path]")
+            val opfPath = containerDoc.allElements
+                .firstOrNull { it.localName() == "rootfile" && it.hasAttr("full-path") }
                 ?.attr("full-path")
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
@@ -33,10 +34,13 @@ object EpubParser {
                 ?: throw EpubException("Không tìm thấy file OPF: $opfPath")
             val opfDoc = Jsoup.parse(opfXml, "", Parser.xmlParser())
 
-            val title = opfDoc.selectFirst("metadata > dc|title, metadata > title")
+            val metadataEl = opfDoc.allElements.firstOrNull { it.localName() == "metadata" }
+            val title = metadataEl?.children()
+                ?.firstOrNull { it.localName() == "title" }
                 ?.text()?.trim()?.takeIf { it.isNotEmpty() }
                 ?: file.nameWithoutExtension
-            val author = opfDoc.selectFirst("metadata > dc|creator, metadata > creator")
+            val author = metadataEl?.children()
+                ?.firstOrNull { it.localName() == "creator" }
                 ?.text()?.trim()?.takeIf { it.isNotEmpty() }
 
             data class ManifestItem(
@@ -47,7 +51,8 @@ object EpubParser {
             )
 
             val manifest = linkedMapOf<String, ManifestItem>()
-            for (el in opfDoc.select("manifest > item")) {
+            val manifestEl = opfDoc.allElements.firstOrNull { it.localName() == "manifest" }
+            for (el in manifestEl?.children().orEmpty().filter { it.localName() == "item" }) {
                 val id = el.attr("id").trim()
                 val rawHref = el.attr("href").trim()
                 if (id.isEmpty() || rawHref.isEmpty()) continue
@@ -61,10 +66,10 @@ object EpubParser {
                 )
             }
 
-            val spineEl = opfDoc.selectFirst("spine")
+            val spineEl = opfDoc.allElements.firstOrNull { it.localName() == "spine" }
                 ?: throw EpubException("Thiếu thẻ spine trong OPF")
             val spine = mutableListOf<SpineItem>()
-            for (ref in spineEl.select("itemref")) {
+            for (ref in spineEl.children().filter { it.localName() == "itemref" }) {
                 val idref = ref.attr("idref").trim()
                 val item = manifest[idref] ?: continue
                 spine += SpineItem(href = item.href, mediaType = item.mediaType)
@@ -75,7 +80,9 @@ object EpubParser {
 
             // Cover detection: EPUB3 properties="cover-image" or EPUB2 <meta name="cover" content="id">
             val coverByProp = manifest.values.firstOrNull { "cover-image" in it.properties }?.href
-            val coverMetaId = opfDoc.selectFirst("metadata > meta[name=cover]")?.attr("content")?.trim()
+            val coverMetaId = metadataEl?.children()
+                ?.firstOrNull { it.localName() == "meta" && it.attr("name").equals("cover", ignoreCase = true) }
+                ?.attr("content")?.trim()
             val coverByMeta = coverMetaId?.let { id ->
                 manifest[id]?.href ?: manifest.values.firstOrNull { it.href.endsWith(id) }?.href
             }
@@ -125,7 +132,9 @@ object EpubParser {
         val result = mutableListOf<TocEntry>()
         fun walk(ol: Element, depth: Int) {
             for (li in ol.children().filter { it.tagName().equals("li", ignoreCase = true) }) {
-                val anchor = li.children().firstOrNull { it.tagName().equals("a", ignoreCase = true) }
+                val anchor = li.select("a").firstOrNull { a ->
+                    a.parents().takeWhile { it != li }.none { it.tagName().equals("ol", ignoreCase = true) }
+                }
                 if (anchor != null) {
                     val href = anchor.attr("href").trim()
                     val title = anchor.text().trim()
@@ -149,15 +158,16 @@ object EpubParser {
 
     private fun parseNcx(ncxContent: String, ncxPath: String): List<TocEntry> {
         val doc = Jsoup.parse(ncxContent, "", Parser.xmlParser())
-        val navMap = doc.selectFirst("navMap") ?: return emptyList()
+        val navMap = doc.allElements.firstOrNull { it.localName() == "navmap" } ?: return emptyList()
         val result = mutableListOf<TocEntry>()
         fun walk(parent: Element, depth: Int) {
-            for (point in parent.children().filter { it.tagName().equals("navPoint", ignoreCase = true) }) {
+            for (point in parent.children().filter { it.localName() == "navpoint" }) {
                 val label = point.children()
-                    .firstOrNull { it.tagName().equals("navLabel", ignoreCase = true) }
-                    ?.selectFirst("text")?.text()?.trim().orEmpty()
+                    .firstOrNull { it.localName() == "navlabel" }
+                    ?.children()?.firstOrNull { it.localName() == "text" }
+                    ?.text()?.trim().orEmpty()
                 val src = point.children()
-                    .firstOrNull { it.tagName().equals("content", ignoreCase = true) }
+                    .firstOrNull { it.localName() == "content" }
                     ?.attr("src")?.trim().orEmpty()
                 if (label.isNotEmpty() && src.isNotEmpty()) {
                     result += TocEntry(
@@ -172,6 +182,8 @@ object EpubParser {
         walk(navMap, 0)
         return result
     }
+
+    private fun Element.localName(): String = tagName().substringAfter(':').lowercase()
 
     private fun readEntryText(zip: ZipFile, path: String): String? {
         val entry = zip.getEntry(path) ?: return null

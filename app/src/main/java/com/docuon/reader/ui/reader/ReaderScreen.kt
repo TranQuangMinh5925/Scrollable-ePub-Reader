@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.docuon.reader.R
@@ -62,11 +65,13 @@ import com.docuon.reader.epub.ReaderTheme
 @Composable
 fun ReaderScreen(
     bookId: String,
+    viewModelStoreOwner: ViewModelStoreOwner,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
     val viewModel: ReaderViewModel = viewModel(
+        viewModelStoreOwner = viewModelStoreOwner,
         key = "reader_$bookId",
         factory = ReaderViewModel.Factory(app, bookId),
     )
@@ -77,12 +82,15 @@ fun ReaderScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var showToc by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var fragmentReqSeq by remember { mutableLongStateOf(0L) }
+    var fragmentReq by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
     BackHandler(onBack = onBack)
 
-    // Hide/show system bars with reader controls
+    // Hide/show system bars with reader controls and restore appearance on exit
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
+    val systemDark = isSystemInDarkTheme()
     LaunchedEffect(controlsVisible, style.theme, activity) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -97,10 +105,12 @@ fun ReaderScreen(
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
-    DisposableEffect(activity) {
+    DisposableEffect(activity, systemDark) {
         onDispose {
             val window = activity?.window ?: return@onDispose
             val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !systemDark
+            controller.isAppearanceLightNavigationBars = !systemDark
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
@@ -140,15 +150,25 @@ fun ReaderScreen(
                 ChapterWebView(
                     html = state.html!!,
                     loadId = state.loadId,
-                    restoreProgress = state.restoreProgress,
+                    restoreProgressProvider = { viewModel.latestProgress() },
+                    restoreFragment = state.restoreFragment,
+                    scrollToFragmentRequest = fragmentReq,
                     style = style,
                     resourceServer = viewModel.resourceServer,
                     onScroll = { viewModel.onScroll(it) },
                     onTap = { controlsVisible = !controlsVisible },
                     onNextChapter = { viewModel.next() },
-                    onInternalLink = { zipPath ->
-                        viewModel.linkToChapter(zipPath)?.let { target ->
-                            viewModel.goTo(target, 0f)
+                    onInternalLink = { zipPath, fragment ->
+                        val target = viewModel.linkToChapter(zipPath)
+                        if (target != null) {
+                            if (target == state.index) {
+                                if (!fragment.isNullOrEmpty()) {
+                                    fragmentReqSeq += 1L
+                                    fragmentReq = fragmentReqSeq to fragment
+                                }
+                            } else {
+                                viewModel.goTo(target, 0f, fragment)
+                            }
                         }
                     },
                     modifier = Modifier

@@ -14,8 +14,11 @@ import com.docuon.reader.epub.EpubParser
 import com.docuon.reader.epub.PathUtil
 import com.docuon.reader.epub.ReaderStyle
 import com.docuon.reader.reader.BookResourceServer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +35,7 @@ data class ReaderState(
     val html: String? = null,
     val loadId: Long = 0L,
     val restoreProgress: Float = 0f,
+    val restoreFragment: String? = null,
     val error: String? = null,
 )
 
@@ -55,11 +59,16 @@ class ReaderViewModel(
     private var parsedBook: EpubBook? = null
     private var loadJob: Job? = null
     private var saveProgressJob: Job? = null
+    @Volatile
     private var currentProgress: Float = 0f
+    @Volatile
+    private var isLoadingChapter: Boolean = false
 
     init {
         openBook()
     }
+
+    fun latestProgress(): Float = currentProgress
 
     private fun openBook() {
         viewModelScope.launch {
@@ -93,23 +102,28 @@ class ReaderViewModel(
                     index = safeIndex,
                     restoreProgress = entry.progress,
                 )
-                loadChapter(safeIndex, entry.progress)
+                loadChapter(safeIndex, entry.progress, null)
             } catch (_: Exception) {
                 _state.value = ReaderState(error = docApp.getString(R.string.open_book_error))
             }
         }
     }
 
-    fun goTo(chapter: Int, progress: Float = 0f) {
+    fun goTo(chapter: Int, progress: Float = 0f, fragment: String? = null) {
         val chapters = parsedBook?.chapters ?: return
         if (chapters.isEmpty()) return
         val clamped = chapter.coerceIn(0, chapters.lastIndex)
         saveProgressJob?.cancel()
-        currentProgress = progress.coerceIn(0f, 1f)
+        currentProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        _state.value = _state.value.copy(
+            index = clamped,
+            restoreProgress = currentProgress,
+            restoreFragment = fragment,
+        )
         viewModelScope.launch(Dispatchers.IO) {
             docApp.libraryStore.saveProgress(bookId, clamped, currentProgress)
         }
-        loadChapter(clamped, currentProgress)
+        loadChapter(clamped, currentProgress, fragment)
     }
 
     fun next() {
@@ -127,6 +141,7 @@ class ReaderViewModel(
     }
 
     fun onScroll(fraction: Float) {
+        if (isLoadingChapter || !fraction.isFinite()) return
         val clamped = fraction.coerceIn(0f, 1f)
         currentProgress = clamped
         val chapterIdx = _state.value.index
@@ -149,7 +164,7 @@ class ReaderViewModel(
         }.takeIf { it >= 0 }
     }
 
-    private fun loadChapter(index: Int, restoreProgress: Float) {
+    private fun loadChapter(index: Int, restoreProgress: Float, restoreFragment: String?) {
         val book = parsedBook ?: return
         val chapter = book.chapters.getOrNull(index) ?: return
         val comp = composer ?: return
@@ -161,33 +176,57 @@ class ReaderViewModel(
         val currentStyle = style.value
 
         loadJob?.cancel()
+        isLoadingChapter = true
         loadJob = viewModelScope.launch {
-            val html = withContext(Dispatchers.IO) {
-                comp.compose(chapter, currentStyle, nextLabel)
+            try {
+                val html = withContext(Dispatchers.IO) {
+                    comp.compose(chapter, currentStyle, nextLabel)
+                }
+                val prev = _state.value
+                _state.value = prev.copy(
+                    index = index,
+                    html = html,
+                    loadId = prev.loadId + 1L,
+                    restoreProgress = restoreProgress,
+                    restoreFragment = restoreFragment,
+                    error = null,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(
+                    error = docApp.getString(R.string.open_book_error),
+                )
+            } finally {
+                isLoadingChapter = false
             }
-            val prev = _state.value
-            _state.value = prev.copy(
-                index = index,
-                html = html,
-                loadId = prev.loadId + 1L,
-                restoreProgress = restoreProgress,
-                error = null,
-            )
         }
     }
 
     override fun onCleared() {
+        loadJob?.cancel()
         saveProgressJob?.cancel()
-        if (parsedBook != null) {
-            docApp.libraryStore.saveProgress(bookId, _state.value.index, currentProgress)
-        }
-        try {
-            zipFile?.close()
-        } catch (_: Exception) {
-        }
+        val shouldSave = parsedBook != null
+        val chapterIdx = _state.value.index
+        val progressToSave = currentProgress
+        val zipToClose = zipFile
         zipFile = null
         resourceServer = null
         composer = null
+
+        cleanupScope.launch {
+            if (shouldSave) {
+                docApp.libraryStore.saveProgress(bookId, chapterIdx, progressToSave)
+            }
+            if (zipToClose != null) {
+                synchronized(zipToClose) {
+                    try {
+                        zipToClose.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
         super.onCleared()
     }
 
@@ -199,5 +238,9 @@ class ReaderViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return ReaderViewModel(app, bookId) as T
         }
+    }
+
+    companion object {
+        private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

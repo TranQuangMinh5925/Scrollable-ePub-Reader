@@ -27,12 +27,19 @@ class MainActivity : ComponentActivity() {
                 if (bookId == null) {
                     LibraryScreen(
                         viewModel = appViewModel,
-                        onOpenBook = { openBookId = it },
+                        onOpenBook = { id ->
+                            appViewModel.clearReader()
+                            openBookId = id
+                        },
                     )
                 } else {
                     ReaderScreen(
                         bookId = bookId,
-                        onBack = { openBookId = null },
+                        viewModelStoreOwner = appViewModel.readerViewModelStoreOwner,
+                        onBack = {
+                            appViewModel.clearReader()
+                            openBookId = null
+                        },
                     )
                 }
             }

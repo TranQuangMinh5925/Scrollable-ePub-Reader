@@ -65,10 +65,10 @@ class LibraryStore(private val file: File) {
     fun saveProgress(id: String, chapter: Int, progress: Float) {
         synchronized(lock) {
             val existing = _books.value.firstOrNull { it.id == id } ?: return
-            val clampedProgress = progress.coerceIn(0f, 1f)
+            val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
             val updated = existing.copy(
                 chapterIndex = chapter.coerceAtLeast(0),
-                progress = clampedProgress,
+                progress = safeProgress,
             )
             val next = _books.value.map { if (it.id == id) updated else it }
             _books.value = next

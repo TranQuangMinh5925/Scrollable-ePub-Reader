@@ -2,11 +2,13 @@ package com.docuon.reader.ui.library
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,13 +26,19 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -44,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.docuon.reader.R
 import com.docuon.reader.data.BookEntry
+import com.docuon.reader.data.FolderEntry
 import com.docuon.reader.ui.AppViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -70,9 +80,32 @@ fun LibraryScreen(
     onOpenBook: (String) -> Unit,
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var pendingDelete by remember { mutableStateOf<BookEntry?>(null) }
+
+    var currentFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentFolder = folders.firstOrNull { it.id == currentFolderId }
+
+    // If current folder was deleted, return to root
+    LaunchedEffect(currentFolderId, folders) {
+        if (currentFolderId != null && folders.none { it.id == currentFolderId }) {
+            currentFolderId = null
+        }
+    }
+
+    BackHandler(enabled = currentFolderId != null) {
+        currentFolderId = null
+    }
+
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var folderMenuTarget by remember { mutableStateOf<FolderEntry?>(null) }
+    var renameFolderTarget by remember { mutableStateOf<FolderEntry?>(null) }
+    var deleteFolderTarget by remember { mutableStateOf<FolderEntry?>(null) }
+
+    var bookMenuTarget by remember { mutableStateOf<BookEntry?>(null) }
+    var moveBookTarget by remember { mutableStateOf<BookEntry?>(null) }
+    var deleteBookTarget by remember { mutableStateOf<BookEntry?>(null) }
 
     val importErrorText = stringResource(R.string.import_error)
     LaunchedEffect(Unit) {
@@ -85,16 +118,49 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            viewModel.importBook(uri) { entry ->
+            viewModel.importBook(uri, folderId = currentFolderId) { entry ->
                 onOpenBook(entry.id)
             }
         }
     }
 
+    val visibleBooks = remember(books, currentFolderId) {
+        books.filter { it.folderId == currentFolderId }
+    }
+    val bookCountByFolder = remember(books) {
+        books.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(text = stringResource(R.string.library_title)) },
+                navigationIcon = {
+                    if (currentFolder != null) {
+                        IconButton(onClick = { currentFolderId = null }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back_desc),
+                            )
+                        }
+                    }
+                },
+                title = {
+                    Text(
+                        text = currentFolder?.name ?: stringResource(R.string.library_title),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                actions = {
+                    if (currentFolder == null) {
+                        IconButton(onClick = { showCreateFolder = true }) {
+                            Icon(
+                                imageVector = Icons.Default.CreateNewFolder,
+                                contentDescription = stringResource(R.string.create_folder_desc),
+                            )
+                        }
+                    }
+                },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -102,7 +168,9 @@ fun LibraryScreen(
             FloatingActionButton(
                 onClick = {
                     if (!isImporting) {
-                        openDocLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream"))
+                        openDocLauncher.launch(
+                            arrayOf("application/epub+zip", "application/octet-stream", "application/zip")
+                        )
                     }
                 },
             ) {
@@ -120,7 +188,8 @@ fun LibraryScreen(
             }
         },
     ) { innerPadding ->
-        if (books.isEmpty()) {
+        val showFolders = currentFolder == null && folders.isNotEmpty()
+        if (!showFolders && visibleBooks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -129,7 +198,9 @@ fun LibraryScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.library_empty),
+                    text = stringResource(
+                        if (currentFolder == null) R.string.library_empty else R.string.folder_empty
+                    ),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -145,41 +216,328 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(books, key = { it.id }) { book ->
+                if (showFolders) {
+                    items(folders, key = { "folder_${it.id}" }) { folder ->
+                        FolderGridItem(
+                            folder = folder,
+                            bookCount = bookCountByFolder[folder.id] ?: 0,
+                            onClick = { currentFolderId = folder.id },
+                            onLongClick = { folderMenuTarget = folder },
+                        )
+                    }
+                }
+                items(visibleBooks, key = { it.id }) { book ->
                     BookGridItem(
                         book = book,
                         onClick = {
                             viewModel.markOpened(book.id)
                             onOpenBook(book.id)
                         },
-                        onLongClick = { pendingDelete = book },
+                        onLongClick = { bookMenuTarget = book },
                     )
                 }
             }
         }
     }
 
-    val target = pendingDelete
-    if (target != null) {
+    if (showCreateFolder) {
+        FolderNameDialog(
+            title = stringResource(R.string.create_folder_title),
+            confirmLabel = stringResource(R.string.create_confirm),
+            initialName = "",
+            onConfirm = { name ->
+                viewModel.createFolder(name)
+                showCreateFolder = false
+            },
+            onDismiss = { showCreateFolder = false },
+        )
+    }
+
+    val fMenu = folderMenuTarget
+    if (fMenu != null) {
         AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(text = stringResource(R.string.delete_book_title)) },
-            text = { Text(text = stringResource(R.string.delete_book_message, target.title)) },
+            onDismissRequest = { folderMenuTarget = null },
+            title = { Text(text = fMenu.name) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.rename_action),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                folderMenuTarget = null
+                                renameFolderTarget = fMenu
+                            }
+                            .padding(vertical = 12.dp),
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(R.string.delete_confirm),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                folderMenuTarget = null
+                                deleteFolderTarget = fMenu
+                            }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { folderMenuTarget = null }) {
+                    Text(text = stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    val fRename = renameFolderTarget
+    if (fRename != null) {
+        FolderNameDialog(
+            title = stringResource(R.string.rename_folder_title),
+            confirmLabel = stringResource(R.string.save_confirm),
+            initialName = fRename.name,
+            onConfirm = { name ->
+                viewModel.renameFolder(fRename.id, name)
+                renameFolderTarget = null
+            },
+            onDismiss = { renameFolderTarget = null },
+        )
+    }
+
+    val fDelete = deleteFolderTarget
+    if (fDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deleteFolderTarget = null },
+            title = { Text(text = stringResource(R.string.delete_folder_title)) },
+            text = { Text(text = stringResource(R.string.delete_folder_message, fDelete.name)) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteBook(target)
-                        pendingDelete = null
+                        viewModel.deleteFolder(fDelete.id)
+                        deleteFolderTarget = null
                     },
                 ) {
                     Text(text = stringResource(R.string.delete_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
+                TextButton(onClick = { deleteFolderTarget = null }) {
                     Text(text = stringResource(R.string.cancel))
                 }
             },
+        )
+    }
+
+    val bMenu = bookMenuTarget
+    if (bMenu != null) {
+        AlertDialog(
+            onDismissRequest = { bookMenuTarget = null },
+            title = {
+                Text(
+                    text = bMenu.title,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (folders.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.move_to_folder),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    bookMenuTarget = null
+                                    moveBookTarget = bMenu
+                                }
+                                .padding(vertical = 12.dp),
+                        )
+                        HorizontalDivider()
+                    }
+                    if (bMenu.folderId != null) {
+                        Text(
+                            text = stringResource(R.string.move_to_root),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.moveBookToFolder(bMenu.id, null)
+                                    bookMenuTarget = null
+                                }
+                                .padding(vertical = 12.dp),
+                        )
+                        HorizontalDivider()
+                    }
+                    Text(
+                        text = stringResource(R.string.delete_confirm),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                bookMenuTarget = null
+                                deleteBookTarget = bMenu
+                            }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { bookMenuTarget = null }) {
+                    Text(text = stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    val bMove = moveBookTarget
+    if (bMove != null) {
+        AlertDialog(
+            onDismissRequest = { moveBookTarget = null },
+            title = { Text(text = stringResource(R.string.choose_folder_title)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    folders.forEachIndexed { idx, folder ->
+                        if (idx > 0) HorizontalDivider()
+                        Text(
+                            text = folder.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (bMove.folderId == folder.id) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.moveBookToFolder(bMove.id, folder.id)
+                                    moveBookTarget = null
+                                }
+                                .padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { moveBookTarget = null }) {
+                    Text(text = stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    val bDelete = deleteBookTarget
+    if (bDelete != null) {
+        AlertDialog(
+            onDismissRequest = { deleteBookTarget = null },
+            title = { Text(text = stringResource(R.string.delete_book_title)) },
+            text = { Text(text = stringResource(R.string.delete_book_message, bDelete.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteBook(bDelete)
+                        deleteBookTarget = null
+                    },
+                ) {
+                    Text(text = stringResource(R.string.delete_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteBookTarget = null }) {
+                    Text(text = stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun FolderNameDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                placeholder = { Text(text = stringResource(R.string.folder_name_hint)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name.trim()) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text(text = confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderGridItem(
+    folder: FolderEntry,
+    bookCount: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f),
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            tonalElevation = 2.dp,
+            shadowElevation = 1.dp,
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = folder.name,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(56.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = folder.name,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(R.string.folder_book_count, bookCount),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

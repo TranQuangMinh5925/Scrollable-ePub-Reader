@@ -11,15 +11,27 @@ enum class ReaderTheme(val bg: String, val fg: String) {
     DARK("#121212", "#D0D0D0"),
 }
 
+enum class ReaderFont(val cssFamily: String) {
+    TIMES_NEW_ROMAN("'Times New Roman', 'Tinos', serif"),
+    DROID_SERIF("'Droid Serif', 'Tinos', serif"),
+}
+
 data class ReaderStyle(
     val fontSizePx: Int = 19,
     val lineHeight: Float = 1.7f,
+    val wordSpacingPx: Float = 0f,
+    val font: ReaderFont = ReaderFont.TIMES_NEW_ROMAN,
     val theme: ReaderTheme = ReaderTheme.LIGHT,
 )
 
 class ChapterComposer(private val zip: ZipFile) {
 
-    fun compose(chapter: Chapter, style: ReaderStyle, nextLabel: String?): String {
+    fun compose(
+        chapter: Chapter,
+        style: ReaderStyle,
+        nextLabel: String?,
+        hasPrev: Boolean = false,
+    ): String {
         val stylesheetUrls = linkedSetOf<String>()
         val inlineStyles = mutableListOf<String>()
         val bodyParts = StringBuilder()
@@ -66,6 +78,7 @@ class ChapterComposer(private val zip: ZipFile) {
         val headInlineStyles = inlineStyles.joinToString("\n") { css ->
             "<style>$css</style>"
         }
+        val hasNext = nextLabel != null
         val nextButtonHtml = if (nextLabel != null) {
             """<div class="dc-next-wrap"><button id="dc-next" type="button">${escapeHtml(nextLabel)}</button></div>"""
         } else {
@@ -83,14 +96,20 @@ class ChapterComposer(private val zip: ZipFile) {
               <style id="dc-style">${styleCss(style)}</style>
             </head>
             <body>
+              <div id="dc-pull-top" class="dc-pull-indicator"></div>
               <div id="dc-content">
                 $bodyParts
               </div>
               $nextButtonHtml
+              <div id="dc-pull-bottom" class="dc-pull-indicator"></div>
               <script>
               (function() {
                 var restoring = false;
                 var scrollTimer = null;
+                var locked = false;
+                var hasPrev = $hasPrev;
+                var hasNext = $hasNext;
+
                 function maxScroll() {
                   return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
                 }
@@ -108,18 +127,101 @@ class ChapterComposer(private val zip: ZipFile) {
                     reportScroll();
                   }, 300);
                 }, { passive: true });
+
                 document.addEventListener('click', function(e) {
+                  if (locked) {
+                    if (e.target && e.target.closest && e.target.closest('a, button')) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
+                    if (typeof DC !== 'undefined') DC.onTap();
+                    return;
+                  }
                   if (e.target && e.target.closest && e.target.closest('a, button')) return;
                   var sel = window.getSelection ? window.getSelection().toString() : '';
                   if (sel && sel.length > 0) return;
                   if (typeof DC !== 'undefined') DC.onTap();
-                });
+                }, true);
+
                 var nextBtn = document.getElementById('dc-next');
                 if (nextBtn) {
                   nextBtn.addEventListener('click', function() {
+                    if (locked) return;
                     if (typeof DC !== 'undefined') DC.next();
                   });
                 }
+
+                // Pull past bottom -> next chapter; pull past top -> previous chapter
+                var topInd = document.getElementById('dc-pull-top');
+                var botInd = document.getElementById('dc-pull-bottom');
+                var pullDir = 0; // -1 = pulling down at top (prev), 1 = pulling up at bottom (next)
+                var startY = 0;
+                var pullDist = 0;
+                var THRESHOLD = 95;
+
+                function clearIndicators() {
+                  if (topInd) { topInd.style.height = '0px'; topInd.style.opacity = '0'; topInd.textContent = ''; }
+                  if (botInd) { botInd.style.height = '0px'; botInd.style.opacity = '0'; botInd.textContent = ''; }
+                  pullDir = 0;
+                  pullDist = 0;
+                }
+
+                window.addEventListener('touchstart', function(e) {
+                  if (e.touches.length !== 1) { clearIndicators(); return; }
+                  startY = e.touches[0].clientY;
+                  pullDir = 0;
+                  pullDist = 0;
+                }, { passive: true });
+
+                window.addEventListener('touchmove', function(e) {
+                  if (e.touches.length !== 1) { clearIndicators(); return; }
+                  var curY = e.touches[0].clientY;
+                  var dy = curY - startY;
+                  var max = maxScroll();
+                  var atTop = window.scrollY <= 2;
+                  var atBottom = (window.scrollY >= max - 2);
+
+                  if (hasPrev && atTop && dy > 16) {
+                    pullDir = -1;
+                    pullDist = dy - 16;
+                    var ready = pullDist >= THRESHOLD;
+                    if (topInd) {
+                      topInd.style.height = Math.min(56, Math.round(pullDist * 0.5)) + 'px';
+                      topInd.style.opacity = Math.min(1, pullDist / THRESHOLD).toFixed(2);
+                      topInd.textContent = ready ? '↑ Thả ra để về chương trước' : '↓ Kéo thêm để về chương trước';
+                    }
+                  } else if (hasNext && atBottom && dy < -16) {
+                    pullDir = 1;
+                    pullDist = -dy - 16;
+                    var readyNext = pullDist >= THRESHOLD;
+                    if (botInd) {
+                      botInd.style.height = Math.min(56, Math.round(pullDist * 0.5)) + 'px';
+                      botInd.style.opacity = Math.min(1, pullDist / THRESHOLD).toFixed(2);
+                      botInd.textContent = readyNext ? '↓ Thả ra để sang chương sau' : '↑ Kéo thêm để sang chương sau';
+                    }
+                  } else if (pullDir !== 0) {
+                    clearIndicators();
+                  }
+                }, { passive: true });
+
+                window.addEventListener('touchend', function() {
+                  var dir = pullDir;
+                  var dist = pullDist;
+                  clearIndicators();
+                  if (dist >= THRESHOLD && typeof DC !== 'undefined') {
+                    if (dir === 1 && hasNext) DC.next();
+                    else if (dir === -1 && hasPrev) DC.prev();
+                  }
+                }, { passive: true });
+
+                window.addEventListener('touchcancel', clearIndicators, { passive: true });
+
+                window.dcSetLocked = function(isLocked) {
+                  locked = !!isLocked;
+                  document.body.style.userSelect = locked ? 'none' : '';
+                  document.body.style.webkitUserSelect = locked ? 'none' : '';
+                  if (nextBtn) nextBtn.style.display = locked ? 'none' : '';
+                };
                 window.dcRestore = function(frac) {
                   if (!frac || frac <= 0) return;
                   restoring = true;
@@ -229,6 +331,7 @@ class ChapterComposer(private val zip: ZipFile) {
                 ReaderTheme.SEPIA -> "#C9B896"
                 ReaderTheme.DARK -> "#3E3E3E"
             }
+            val fontFamily = style.font.cssFamily
             return """
                 @font-face {
                   font-family: 'Tinos';
@@ -254,6 +357,30 @@ class ChapterComposer(private val zip: ZipFile) {
                   font-weight: 700;
                   font-style: italic;
                 }
+                @font-face {
+                  font-family: 'Droid Serif';
+                  src: url('$ORIGIN/fonts/DroidSerif-Regular.ttf') format('truetype');
+                  font-weight: 400;
+                  font-style: normal;
+                }
+                @font-face {
+                  font-family: 'Droid Serif';
+                  src: url('$ORIGIN/fonts/DroidSerif-Italic.ttf') format('truetype');
+                  font-weight: 400;
+                  font-style: italic;
+                }
+                @font-face {
+                  font-family: 'Droid Serif';
+                  src: url('$ORIGIN/fonts/DroidSerif-Bold.ttf') format('truetype');
+                  font-weight: 700;
+                  font-style: normal;
+                }
+                @font-face {
+                  font-family: 'Droid Serif';
+                  src: url('$ORIGIN/fonts/DroidSerif-BoldItalic.ttf') format('truetype');
+                  font-weight: 700;
+                  font-style: italic;
+                }
                 html, body {
                   background-color: ${style.theme.bg} !important;
                   color: ${style.theme.fg} !important;
@@ -262,15 +389,18 @@ class ChapterComposer(private val zip: ZipFile) {
                   overflow-x: hidden !important;
                 }
                 body {
-                  font-family: 'Times New Roman', 'Tinos', serif !important;
+                  font-family: $fontFamily !important;
                   font-size: ${style.fontSizePx}px !important;
                   line-height: ${style.lineHeight} !important;
+                  word-spacing: ${style.wordSpacingPx}px !important;
                   padding: 20px 18px 64px 18px !important;
                   box-sizing: border-box !important;
                   word-wrap: break-word !important;
                 }
                 body * {
-                  font-family: 'Times New Roman', 'Tinos', serif !important;
+                  font-family: $fontFamily !important;
+                  line-height: inherit !important;
+                  word-spacing: inherit !important;
                   color: inherit !important;
                   background-color: transparent !important;
                   max-width: 100% !important;
@@ -285,6 +415,17 @@ class ChapterComposer(private val zip: ZipFile) {
                   height: auto !important;
                   display: block;
                   margin: 12px auto;
+                }
+                .dc-pull-indicator {
+                  height: 0px;
+                  opacity: 0;
+                  overflow: hidden;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  font-size: 14px !important;
+                  line-height: 1.4 !important;
+                  transition: height 0.1s ease-out;
                 }
                 .dc-next-wrap {
                   margin-top: 36px;

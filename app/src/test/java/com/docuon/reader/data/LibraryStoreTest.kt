@@ -67,4 +67,23 @@ class LibraryStoreTest {
         assertEquals(2, reloaded.get("a")!!.chapterIndex)
         assertEquals(0f, reloaded.get("a")!!.progress, 0.0001f)
     }
+
+    @Test
+    fun folderCrudAndBookAssignmentPersist() {
+        val file = tmp.newFile("library_folders_test.json")
+        val store = LibraryStore(file)
+        store.upsert(entry("a", 10L))
+        val folder = store.createFolder("Light Novel", now = 100L)
+        store.moveBookToFolder("a", folder.id)
+        store.renameFolder(folder.id, "LN Nhật")
+
+        val reloaded = LibraryStore(file)
+        assertEquals(1, reloaded.folders.value.size)
+        assertEquals("LN Nhật", reloaded.folders.value.first().name)
+        assertEquals(folder.id, reloaded.get("a")!!.folderId)
+
+        reloaded.deleteFolder(folder.id)
+        assertTrue(reloaded.folders.value.isEmpty())
+        assertEquals(null, reloaded.get("a")!!.folderId)
+    }
 }

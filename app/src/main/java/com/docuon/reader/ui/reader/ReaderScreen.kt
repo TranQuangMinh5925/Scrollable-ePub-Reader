@@ -15,18 +15,25 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.docuon.reader.R
 import com.docuon.reader.epub.ReaderTheme
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,18 +88,37 @@ fun ReaderScreen(
     val style by viewModel.style.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var unlockPillVisible by remember { mutableStateOf(false) }
+    var unlockPillTrigger by remember { mutableLongStateOf(0L) }
     var showToc by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var fragmentReqSeq by remember { mutableLongStateOf(0L) }
     var fragmentReq by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
-    BackHandler(onBack = onBack)
+    // Auto-hide the floating Unlock pill after 2.5s
+    LaunchedEffect(isLocked, unlockPillTrigger) {
+        if (isLocked && unlockPillVisible) {
+            delay(2500L)
+            unlockPillVisible = false
+        }
+    }
+
+    BackHandler {
+        if (isLocked) {
+            unlockPillVisible = true
+            unlockPillTrigger += 1L
+        } else {
+            onBack()
+        }
+    }
 
     // Hide/show system bars with reader controls and restore appearance on exit
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
     val systemDark = isSystemInDarkTheme()
-    LaunchedEffect(controlsVisible, style.theme, activity) {
+    val barsVisible = controlsVisible && !isLocked
+    LaunchedEffect(barsVisible, style.theme, activity) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
         controller.systemBarsBehavior =
@@ -99,7 +126,7 @@ fun ReaderScreen(
         val lightBars = style.theme != ReaderTheme.DARK
         controller.isAppearanceLightStatusBars = lightBars
         controller.isAppearanceLightNavigationBars = lightBars
-        if (controlsVisible) {
+        if (barsVisible) {
             controller.show(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -153,12 +180,22 @@ fun ReaderScreen(
                     restoreProgressProvider = { viewModel.latestProgress() },
                     restoreFragment = state.restoreFragment,
                     scrollToFragmentRequest = fragmentReq,
+                    isLocked = isLocked,
                     style = style,
                     resourceServer = viewModel.resourceServer,
                     onScroll = { viewModel.onScroll(it) },
-                    onTap = { controlsVisible = !controlsVisible },
+                    onTap = {
+                        if (isLocked) {
+                            unlockPillVisible = !unlockPillVisible
+                            if (unlockPillVisible) unlockPillTrigger += 1L
+                        } else {
+                            controlsVisible = !controlsVisible
+                        }
+                    },
                     onNextChapter = { viewModel.next() },
+                    onPrevChapter = { viewModel.prev() },
                     onInternalLink = { zipPath, fragment ->
+                        if (isLocked) return@ChapterWebView
                         val target = viewModel.linkToChapter(zipPath)
                         if (target != null) {
                             if (target == state.index) {
@@ -181,7 +218,7 @@ fun ReaderScreen(
 
         // Top overlay bar
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = controlsVisible && !isLocked,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter),
@@ -214,6 +251,21 @@ fun ReaderScreen(
                     },
                     actions = {
                         IconButton(
+                            onClick = {
+                                isLocked = true
+                                controlsVisible = false
+                                showToc = false
+                                showSettings = false
+                                unlockPillVisible = true
+                                unlockPillTrigger += 1L
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LockOpen,
+                                contentDescription = stringResource(R.string.lock_screen_desc),
+                            )
+                        }
+                        IconButton(
                             onClick = { showToc = true },
                             enabled = state.chapters.isNotEmpty(),
                         ) {
@@ -236,7 +288,7 @@ fun ReaderScreen(
 
         // Bottom chapter navigation bar
         AnimatedVisibility(
-            visible = controlsVisible && state.chapters.isNotEmpty(),
+            visible = controlsVisible && !isLocked && state.chapters.isNotEmpty(),
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -288,9 +340,37 @@ fun ReaderScreen(
                 }
             }
         }
+
+        // Floating Unlock pill when screen is locked and tapped
+        AnimatedVisibility(
+            visible = isLocked && unlockPillVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    isLocked = false
+                    unlockPillVisible = false
+                    controlsVisible = true
+                },
+                shape = RoundedCornerShape(24.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.unlock_screen))
+            }
+        }
     }
 
-    if (showToc && state.chapters.isNotEmpty()) {
+    if (showToc && !isLocked && state.chapters.isNotEmpty()) {
         TocSheet(
             chapters = state.chapters,
             currentIndex = state.index,
@@ -299,7 +379,7 @@ fun ReaderScreen(
         )
     }
 
-    if (showSettings) {
+    if (showSettings && !isLocked) {
         SettingsSheet(
             style = style,
             onStyleChange = { viewModel.updateStyle(it) },

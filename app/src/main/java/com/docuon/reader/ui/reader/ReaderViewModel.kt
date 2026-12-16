@@ -180,7 +180,7 @@ class ReaderViewModel(
         loadJob = viewModelScope.launch {
             try {
                 val html = withContext(Dispatchers.IO) {
-                    comp.compose(chapter, currentStyle, nextLabel)
+                    comp.compose(chapter, currentStyle, nextLabel, hasPrev = index > 0)
                 }
                 val prev = _state.value
                 _state.value = prev.copy(

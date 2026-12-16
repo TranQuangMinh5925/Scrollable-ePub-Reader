@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.docuon.reader.DocCuonApp
 import com.docuon.reader.data.BookEntry
+import com.docuon.reader.data.FolderEntry
 import com.docuon.reader.epub.EpubException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,6 +23,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val docApp = app as DocCuonApp
     val books: StateFlow<List<BookEntry>> = docApp.libraryStore.books
+    val folders: StateFlow<List<FolderEntry>> = docApp.libraryStore.folders
 
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
@@ -37,12 +39,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         readerViewModelStoreOwner.viewModelStore.clear()
     }
 
-    fun importBook(uri: Uri, onImported: (BookEntry) -> Unit) {
+    fun importBook(uri: Uri, folderId: String? = null, onImported: (BookEntry) -> Unit) {
         if (_isImporting.value) return
         viewModelScope.launch {
             _isImporting.value = true
             try {
-                val entry = docApp.bookImporter.import(uri)
+                val entry = docApp.bookImporter.import(uri, folderId)
                 onImported(entry)
             } catch (_: EpubException) {
                 _importErrors.tryEmit(Unit)
@@ -63,6 +65,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun markOpened(bookId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             docApp.libraryStore.touchOpened(bookId)
+        }
+    }
+
+    fun createFolder(name: String) {
+        if (name.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.libraryStore.createFolder(name)
+        }
+    }
+
+    fun renameFolder(folderId: String, newName: String) {
+        if (newName.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.libraryStore.renameFolder(folderId, newName)
+        }
+    }
+
+    fun deleteFolder(folderId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.libraryStore.deleteFolder(folderId)
+        }
+    }
+
+    fun moveBookToFolder(bookId: String, folderId: String?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.libraryStore.moveBookToFolder(bookId, folderId)
         }
     }
 

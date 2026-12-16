@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.docuon.reader.R
 import com.docuon.reader.data.SettingsStore
+import com.docuon.reader.epub.ReaderFont
 import com.docuon.reader.epub.ReaderStyle
 import com.docuon.reader.epub.ReaderTheme
 import kotlin.math.roundToInt
@@ -36,6 +39,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
         ) {
@@ -45,6 +49,28 @@ fun SettingsSheet(
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(16.dp))
+
+            Text(text = stringResource(R.string.font_family_label))
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val fonts = listOf(
+                    ReaderFont.TIMES_NEW_ROMAN to stringResource(R.string.font_times),
+                    ReaderFont.DROID_SERIF to stringResource(R.string.font_droid_serif),
+                )
+                fonts.forEach { (font, label) ->
+                    FilterChip(
+                        selected = style.font == font,
+                        onClick = { onStyleChange(style.copy(font = font)) },
+                        label = { Text(label) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -86,7 +112,31 @@ fun SettingsSheet(
                     onStyleChange(style.copy(lineHeight = snapped))
                 },
                 valueRange = SettingsStore.MIN_LINE_HEIGHT..SettingsStore.MAX_LINE_HEIGHT,
-                steps = 8,
+                steps = 10,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = stringResource(R.string.word_spacing_label))
+                Text(
+                    text = String.format("%.1f px", style.wordSpacingPx),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Slider(
+                value = style.wordSpacingPx,
+                onValueChange = { raw ->
+                    val snapped = (raw * 2f).roundToInt() / 2f
+                    onStyleChange(style.copy(wordSpacingPx = snapped))
+                },
+                valueRange = SettingsStore.MIN_WORD_SPACING..SettingsStore.MAX_WORD_SPACING,
+                steps = 19,
             )
 
             Spacer(modifier = Modifier.height(12.dp))

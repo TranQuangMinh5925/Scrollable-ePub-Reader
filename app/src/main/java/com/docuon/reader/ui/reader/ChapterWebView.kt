@@ -31,6 +31,7 @@ class ReaderJsBridge(
     private val onScrollCallback: (Float) -> Unit,
     private val onTapCallback: () -> Unit,
     private val onNextCallback: () -> Unit,
+    private val onPrevCallback: () -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -48,6 +49,11 @@ class ReaderJsBridge(
     fun next() {
         mainHandler.post { onNextCallback() }
     }
+
+    @JavascriptInterface
+    fun prev() {
+        mainHandler.post { onPrevCallback() }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -58,22 +64,26 @@ fun ChapterWebView(
     restoreProgressProvider: () -> Float,
     restoreFragment: String?,
     scrollToFragmentRequest: Pair<Long, String>?,
+    isLocked: Boolean,
     style: ReaderStyle,
     resourceServer: BookResourceServer?,
     onScroll: (Float) -> Unit,
     onTap: () -> Unit,
     onNextChapter: () -> Unit,
+    onPrevChapter: () -> Unit,
     onInternalLink: (zipPath: String, fragment: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val currentOnScroll by rememberUpdatedState(onScroll)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnNext by rememberUpdatedState(onNextChapter)
+    val currentOnPrev by rememberUpdatedState(onPrevChapter)
     val currentOnInternalLink by rememberUpdatedState(onInternalLink)
     val currentServer by rememberUpdatedState(resourceServer)
     val currentRestoreProgressProvider by rememberUpdatedState(restoreProgressProvider)
     val currentRestoreFragment by rememberUpdatedState(restoreFragment)
     val currentStyle by rememberUpdatedState(style)
+    val currentIsLocked by rememberUpdatedState(isLocked)
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedId by remember { mutableLongStateOf(-1L) }
@@ -83,6 +93,13 @@ fun ChapterWebView(
         wv.setBackgroundColor(Color.parseColor(style.theme.bg))
         val quotedCss = JSONObject.quote(ChapterComposer.styleCss(style))
         wv.evaluateJavascript("if (window.dcSetStyle) window.dcSetStyle($quotedCss);", null)
+    }
+
+    LaunchedEffect(isLocked, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.settings.setSupportZoom(!isLocked)
+        wv.settings.builtInZoomControls = !isLocked
+        wv.evaluateJavascript("if (window.dcSetLocked) window.dcSetLocked($isLocked);", null)
     }
 
     LaunchedEffect(scrollToFragmentRequest, webViewRef) {
@@ -118,7 +135,8 @@ fun ChapterWebView(
                     allowFileAccess = false
                     allowContentAccess = false
                     cacheMode = WebSettings.LOAD_NO_CACHE
-                    builtInZoomControls = true
+                    setSupportZoom(!isLocked)
+                    builtInZoomControls = !isLocked
                     displayZoomControls = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
@@ -128,6 +146,7 @@ fun ChapterWebView(
                         onScrollCallback = { currentOnScroll(it) },
                         onTapCallback = { currentOnTap() },
                         onNextCallback = { currentOnNext() },
+                        onPrevCallback = { currentOnPrev() },
                     ),
                     "DC",
                 )
@@ -144,28 +163,27 @@ fun ChapterWebView(
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): Boolean {
+                        if (currentIsLocked) return true
                         val uri = request?.url ?: return true
                         if (uri.scheme == "https" && uri.host == "appassets.androidplatform.net") {
                             val path = uri.path.orEmpty()
                             if ((path.isEmpty() || path == "/") && !uri.fragment.isNullOrEmpty()) {
-                                // Same-document fragment navigation (#id)
                                 return false
                             }
                             if (path.startsWith("/book/")) {
                                 currentOnInternalLink(path.removePrefix("/book/"), uri.fragment)
                             }
                         }
-                        // Block all external and unhandled navigations (offline reader)
                         return true
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (view == null) return
-                        // Re-apply latest style in case settings changed while loading
                         view.setBackgroundColor(Color.parseColor(currentStyle.theme.bg))
                         val quotedCss = JSONObject.quote(ChapterComposer.styleCss(currentStyle))
                         view.evaluateJavascript("if (window.dcSetStyle) window.dcSetStyle($quotedCss);", null)
+                        view.evaluateJavascript("if (window.dcSetLocked) window.dcSetLocked($currentIsLocked);", null)
 
                         val frag = currentRestoreFragment
                         if (!frag.isNullOrEmpty()) {

@@ -15,7 +15,7 @@ class BookImporter(
     private val ctx: Context,
     private val store: LibraryStore,
 ) {
-    suspend fun import(uri: Uri): BookEntry = withContext(Dispatchers.IO) {
+    suspend fun import(uri: Uri, folderId: String? = null): BookEntry = withContext(Dispatchers.IO) {
         val tempFile = File.createTempFile("import_", ".epub", ctx.cacheDir)
         try {
             val digest = MessageDigest.getInstance("SHA-1")
@@ -26,7 +26,8 @@ class BookImporter(
                     val buf = ByteArray(16 * 1024)
                     while (true) {
                         val n = ins.read(buf)
-                        if (n <= 0) break
+                        if (n < 0) break
+                        if (n == 0) continue
                         digest.update(buf, 0, n)
                         out.write(buf, 0, n)
                     }
@@ -37,7 +38,10 @@ class BookImporter(
             val now = System.currentTimeMillis()
             val existing = store.get(id)
             if (existing != null && File(existing.filePath).exists()) {
-                val touched = existing.copy(lastOpenedAt = now)
+                val touched = existing.copy(
+                    lastOpenedAt = now,
+                    folderId = folderId ?: existing.folderId,
+                )
                 store.upsert(touched)
                 return@withContext touched
             }
@@ -63,6 +67,7 @@ class BookImporter(
                 coverPath = coverFilePath,
                 addedAt = now,
                 lastOpenedAt = now,
+                folderId = folderId,
             )
             store.upsert(entry)
             entry

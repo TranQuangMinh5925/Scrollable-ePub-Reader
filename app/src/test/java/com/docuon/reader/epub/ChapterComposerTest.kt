@@ -183,4 +183,23 @@ class ChapterComposerTest {
         val css = ChapterComposer.styleCss(defaultStyle)
         assertFalse(css.contains("img, svg, image"))
     }
+
+    @Test
+    fun lineHeightAndWordSpacingApplyToAllChildren() {
+        val css = ChapterComposer.styleCss(
+            ReaderStyle(
+                fontSizePx = 20,
+                lineHeight = 2.1f,
+                wordSpacingPx = 3.5f,
+                font = ReaderFont.DROID_SERIF,
+                theme = ReaderTheme.SEPIA,
+            )
+        )
+        assertTrue(css.contains("line-height: 2.1 !important;"))
+        assertTrue(css.contains("line-height: inherit !important;"))
+        assertTrue(css.contains("word-spacing: 3.5px !important;"))
+        assertTrue(css.contains("word-spacing: inherit !important;"))
+        assertTrue(css.contains("Droid Serif"))
+        assertTrue(css.contains("DroidSerif-Regular.ttf"))
+    }
 }

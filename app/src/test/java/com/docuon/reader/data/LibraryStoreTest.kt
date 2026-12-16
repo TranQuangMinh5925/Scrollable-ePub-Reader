@@ -1,0 +1,59 @@
+package com.docuon.reader.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LibraryStoreTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun entry(id: String, lastOpenedAt: Long) = BookEntry(
+        id = id,
+        title = "Sách $id",
+        author = "Tác giả",
+        filePath = "/books/$id.epub",
+        coverPath = null,
+        addedAt = 100L,
+        lastOpenedAt = lastOpenedAt,
+    )
+
+    @Test
+    fun persistsAcrossInstances() {
+        val file = tmp.newFile("library.json")
+        val s1 = LibraryStore(file)
+        s1.upsert(entry("a", 10L))
+        s1.upsert(entry("b", 20L))
+
+        val s2 = LibraryStore(file)
+        assertEquals(listOf("b", "a"), s2.books.value.map { it.id })
+    }
+
+    @Test
+    fun saveProgressUpdatesOnlyThatBook() {
+        val file = tmp.newFile("library.json")
+        val store = LibraryStore(file)
+        store.upsert(entry("a", 10L))
+        store.upsert(entry("b", 20L))
+
+        store.saveProgress("a", chapter = 3, progress = 0.45f)
+
+        val a = store.get("a")!!
+        val b = store.get("b")!!
+        assertEquals(3, a.chapterIndex)
+        assertEquals(0.45f, a.progress, 0.0001f)
+        assertEquals(0, b.chapterIndex)
+        assertEquals(0f, b.progress, 0.0001f)
+    }
+
+    @Test
+    fun corruptJsonStartsEmpty() {
+        val file = tmp.newFile("library.json")
+        file.writeText("{not valid json")
+        val store = LibraryStore(file)
+        assertTrue(store.books.value.isEmpty())
+    }
+}

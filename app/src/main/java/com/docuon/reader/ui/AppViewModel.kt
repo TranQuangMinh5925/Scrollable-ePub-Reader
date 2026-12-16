@@ -1,0 +1,58 @@
+package com.docuon.reader.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.docuon.reader.DocCuonApp
+import com.docuon.reader.data.BookEntry
+import com.docuon.reader.epub.EpubException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val docApp = app as DocCuonApp
+    val books: StateFlow<List<BookEntry>> = docApp.libraryStore.books
+
+    private val _isImporting = MutableStateFlow(false)
+    val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
+
+    private val _importErrors = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val importErrors: SharedFlow<Unit> = _importErrors.asSharedFlow()
+
+    fun importBook(uri: Uri, onImported: (BookEntry) -> Unit) {
+        if (_isImporting.value) return
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val entry = docApp.bookImporter.import(uri)
+                onImported(entry)
+            } catch (_: EpubException) {
+                _importErrors.tryEmit(Unit)
+            } catch (_: Exception) {
+                _importErrors.tryEmit(Unit)
+            } finally {
+                _isImporting.value = false
+            }
+        }
+    }
+
+    fun deleteBook(entry: BookEntry) {
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.bookImporter.delete(entry)
+        }
+    }
+
+    fun markOpened(bookId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.libraryStore.touchOpened(bookId)
+        }
+    }
+}

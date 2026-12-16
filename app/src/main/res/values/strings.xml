@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Đọc Cuộn</string>
+    <string name="library_title">Giá sách</string>
+    <string name="library_empty">Chưa có sách. Bấm + để thêm file EPUB.</string>
+    <string name="add_book_desc">Thêm sách EPUB</string>
+    <string name="delete_book_title">Xóa sách này?</string>
+    <string name="delete_book_message">Sách \"%1$s\" và tiến độ đọc sẽ bị xóa khỏi ứng dụng.</string>
+    <string name="delete_confirm">Xóa</string>
+    <string name="cancel">Hủy</string>
+    <string name="import_error">Không mở được file này</string>
+    <string name="importing_book">Đang thêm sách…</string>
+    <string name="reading_status">Đang đọc</string>
+    <string name="back_desc">Quay lại</string>
+    <string name="toc_title">Mục lục</string>
+    <string name="toc_desc">Mở mục lục</string>
+    <string name="settings_title">Cài đặt đọc</string>
+    <string name="settings_desc">Mở cài đặt đọc</string>
+    <string name="prev_chapter">Chương trước</string>
+    <string name="next_chapter">Chương sau</string>
+    <string name="chapter_counter">%1$d / %2$d</string>
+    <string name="font_size_label">Cỡ chữ</string>
+    <string name="line_height_label">Giãn dòng</string>
+    <string name="theme_label">Màu nền</string>
+    <string name="theme_light">Sáng</string>
+    <string name="theme_sepia">Sepia</string>
+    <string name="theme_dark">Tối</string>
+    <string name="open_book_error">Không thể mở sách này.</string>
+    <string name="prologue_title">Mở đầu</string>
+    <string name="untitled_part">Phần %1$d</string>
+</resources>

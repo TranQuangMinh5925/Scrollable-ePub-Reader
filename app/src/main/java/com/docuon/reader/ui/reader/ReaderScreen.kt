@@ -1,0 +1,295 @@
+package com.docuon.reader.ui.reader
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.docuon.reader.R
+import com.docuon.reader.epub.ReaderTheme
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReaderScreen(
+    bookId: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as Application
+    val viewModel: ReaderViewModel = viewModel(
+        key = "reader_$bookId",
+        factory = ReaderViewModel.Factory(app, bookId),
+    )
+
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val style by viewModel.style.collectAsStateWithLifecycle()
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    var showToc by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    BackHandler(onBack = onBack)
+
+    // Hide/show system bars with reader controls
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
+    LaunchedEffect(controlsVisible, style.theme, activity) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val lightBars = style.theme != ReaderTheme.DARK
+        controller.isAppearanceLightStatusBars = lightBars
+        controller.isAppearanceLightNavigationBars = lightBars
+        if (controlsVisible) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    DisposableEffect(activity) {
+        onDispose {
+            val window = activity?.window ?: return@onDispose
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    val bgColor = remember(style.theme) {
+        Color(android.graphics.Color.parseColor(style.theme.bg))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor),
+    ) {
+        when {
+            state.error != null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = state.error.orEmpty(),
+                        color = Color(android.graphics.Color.parseColor(style.theme.fg)),
+                    )
+                }
+            }
+
+            state.html == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            else -> {
+                ChapterWebView(
+                    html = state.html!!,
+                    loadId = state.loadId,
+                    restoreProgress = state.restoreProgress,
+                    style = style,
+                    resourceServer = viewModel.resourceServer,
+                    onScroll = { viewModel.onScroll(it) },
+                    onTap = { controlsVisible = !controlsVisible },
+                    onNextChapter = { viewModel.next() },
+                    onInternalLink = { zipPath ->
+                        viewModel.linkToChapter(zipPath)?.let { target ->
+                            viewModel.goTo(target, 0f)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                )
+            }
+        }
+
+        // Top overlay bar
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            val chapterTitle = state.chapters.getOrNull(state.index)?.title ?: state.title
+            Surface(
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            ) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back_desc),
+                            )
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = chapterTitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showToc = true },
+                            enabled = state.chapters.isNotEmpty(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.List,
+                                contentDescription = stringResource(R.string.toc_desc),
+                            )
+                        }
+                        TextButton(onClick = { showSettings = true }) {
+                            Text(
+                                text = "Aa",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        // Bottom chapter navigation bar
+        AnimatedVisibility(
+            visible = controlsVisible && state.chapters.isNotEmpty(),
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Surface(
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(
+                        onClick = { viewModel.prev() },
+                        enabled = state.index > 0,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                        )
+                        Text(text = stringResource(R.string.prev_chapter))
+                    }
+
+                    Text(
+                        text = stringResource(
+                            R.string.chapter_counter,
+                            state.index + 1,
+                            state.chapters.size,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+
+                    TextButton(
+                        onClick = { viewModel.next() },
+                        enabled = state.index + 1 < state.chapters.size,
+                    ) {
+                        Text(text = stringResource(R.string.next_chapter))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showToc && state.chapters.isNotEmpty()) {
+        TocSheet(
+            chapters = state.chapters,
+            currentIndex = state.index,
+            onSelect = { viewModel.goTo(it, 0f) },
+            onDismiss = { showToc = false },
+        )
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            style = style,
+            onStyleChange = { viewModel.updateStyle(it) },
+            onDismiss = { showSettings = false },
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

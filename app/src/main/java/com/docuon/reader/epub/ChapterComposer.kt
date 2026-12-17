@@ -13,7 +13,8 @@ enum class ReaderTheme(val bg: String, val fg: String) {
 
 enum class ReaderFont(val cssFamily: String) {
     TIMES_NEW_ROMAN("'Times New Roman', 'Tinos', serif"),
-    DROID_SERIF("'Droid Serif', 'Tinos', serif"),
+    // Noto Serif is Google's official Droid Serif successor with full native Vietnamese glyphs
+    DROID_SERIF("'Noto Serif', 'Droid Serif', serif"),
 }
 
 data class ReaderStyle(
@@ -152,69 +153,101 @@ class ChapterComposer(private val zip: ZipFile) {
                 }
 
                 // Pull past bottom -> next chapter; pull past top -> previous chapter
+                // Uses position:fixed indicators so documentElement.scrollHeight never changes during pull.
                 var topInd = document.getElementById('dc-pull-top');
                 var botInd = document.getElementById('dc-pull-bottom');
                 var pullDir = 0; // -1 = pulling down at top (prev), 1 = pulling up at bottom (next)
-                var startY = 0;
+                var anchorY = null;
                 var pullDist = 0;
-                var THRESHOLD = 95;
+                var THRESHOLD = 85;
+                var DEADZONE = 18;
 
-                function clearIndicators() {
-                  if (topInd) { topInd.style.height = '0px'; topInd.style.opacity = '0'; topInd.textContent = ''; }
-                  if (botInd) { botInd.style.height = '0px'; botInd.style.opacity = '0'; botInd.textContent = ''; }
+                function hideIndicators() {
+                  if (topInd) {
+                    topInd.style.opacity = '0';
+                    topInd.style.transform = 'translateX(-50%) translateY(-16px)';
+                  }
+                  if (botInd) {
+                    botInd.style.opacity = '0';
+                    botInd.style.transform = 'translateX(-50%) translateY(16px)';
+                  }
                   pullDir = 0;
+                  anchorY = null;
                   pullDist = 0;
                 }
 
                 window.addEventListener('touchstart', function(e) {
-                  if (e.touches.length !== 1) { clearIndicators(); return; }
-                  startY = e.touches[0].clientY;
-                  pullDir = 0;
-                  pullDist = 0;
+                  hideIndicators();
+                  if (e.touches.length !== 1) return;
+                  var max = maxScroll();
+                  if (window.scrollY <= 2 || window.scrollY >= max - 2) {
+                    anchorY = e.touches[0].clientY;
+                  }
                 }, { passive: true });
 
                 window.addEventListener('touchmove', function(e) {
-                  if (e.touches.length !== 1) { clearIndicators(); return; }
+                  if (e.touches.length !== 1) { hideIndicators(); return; }
                   var curY = e.touches[0].clientY;
-                  var dy = curY - startY;
                   var max = maxScroll();
                   var atTop = window.scrollY <= 2;
-                  var atBottom = (window.scrollY >= max - 2);
+                  var atBottom = window.scrollY >= max - 2;
 
-                  if (hasPrev && atTop && dy > 16) {
+                  if (!atTop && !atBottom) {
+                    if (pullDir !== 0 && window.scrollY > 10 && window.scrollY < max - 10) {
+                      hideIndicators();
+                    } else if (pullDir === 0) {
+                      anchorY = null;
+                    }
+                    return;
+                  }
+
+                  if (anchorY === null) {
+                    anchorY = curY;
+                    return;
+                  }
+
+                  var dy = curY - anchorY;
+
+                  if (hasPrev && atTop && dy > DEADZONE) {
                     pullDir = -1;
-                    pullDist = dy - 16;
+                    pullDist = dy - DEADZONE;
+                    var progress = Math.min(1, pullDist / THRESHOLD);
                     var ready = pullDist >= THRESHOLD;
                     if (topInd) {
-                      topInd.style.height = Math.min(56, Math.round(pullDist * 0.5)) + 'px';
-                      topInd.style.opacity = Math.min(1, pullDist / THRESHOLD).toFixed(2);
+                      topInd.style.opacity = progress.toFixed(2);
+                      topInd.style.transform = 'translateX(-50%) translateY(' + Math.round(-16 + progress * 16) + 'px)';
                       topInd.textContent = ready ? '↑ Thả ra để về chương trước' : '↓ Kéo thêm để về chương trước';
                     }
-                  } else if (hasNext && atBottom && dy < -16) {
+                    if (botInd) botInd.style.opacity = '0';
+                  } else if (hasNext && atBottom && dy < -DEADZONE) {
                     pullDir = 1;
-                    pullDist = -dy - 16;
+                    pullDist = -dy - DEADZONE;
+                    var progressNext = Math.min(1, pullDist / THRESHOLD);
                     var readyNext = pullDist >= THRESHOLD;
                     if (botInd) {
-                      botInd.style.height = Math.min(56, Math.round(pullDist * 0.5)) + 'px';
-                      botInd.style.opacity = Math.min(1, pullDist / THRESHOLD).toFixed(2);
+                      botInd.style.opacity = progressNext.toFixed(2);
+                      botInd.style.transform = 'translateX(-50%) translateY(' + Math.round(16 - progressNext * 16) + 'px)';
                       botInd.textContent = readyNext ? '↓ Thả ra để sang chương sau' : '↑ Kéo thêm để sang chương sau';
                     }
+                    if (topInd) topInd.style.opacity = '0';
                   } else if (pullDir !== 0) {
-                    clearIndicators();
+                    if ((pullDir === -1 && dy <= 4) || (pullDir === 1 && dy >= -4)) {
+                      hideIndicators();
+                    }
                   }
                 }, { passive: true });
 
                 window.addEventListener('touchend', function() {
                   var dir = pullDir;
                   var dist = pullDist;
-                  clearIndicators();
+                  hideIndicators();
                   if (dist >= THRESHOLD && typeof DC !== 'undefined') {
                     if (dir === 1 && hasNext) DC.next();
                     else if (dir === -1 && hasPrev) DC.prev();
                   }
                 }, { passive: true });
 
-                window.addEventListener('touchcancel', clearIndicators, { passive: true });
+                window.addEventListener('touchcancel', hideIndicators, { passive: true });
 
                 window.dcSetLocked = function(isLocked) {
                   locked = !!isLocked;
@@ -358,26 +391,26 @@ class ChapterComposer(private val zip: ZipFile) {
                   font-style: italic;
                 }
                 @font-face {
-                  font-family: 'Droid Serif';
-                  src: url('$ORIGIN/fonts/DroidSerif-Regular.ttf') format('truetype');
+                  font-family: 'Noto Serif';
+                  src: url('$ORIGIN/fonts/NotoSerif-Regular.ttf') format('truetype');
                   font-weight: 400;
                   font-style: normal;
                 }
                 @font-face {
-                  font-family: 'Droid Serif';
-                  src: url('$ORIGIN/fonts/DroidSerif-Italic.ttf') format('truetype');
+                  font-family: 'Noto Serif';
+                  src: url('$ORIGIN/fonts/NotoSerif-Italic.ttf') format('truetype');
                   font-weight: 400;
                   font-style: italic;
                 }
                 @font-face {
-                  font-family: 'Droid Serif';
-                  src: url('$ORIGIN/fonts/DroidSerif-Bold.ttf') format('truetype');
+                  font-family: 'Noto Serif';
+                  src: url('$ORIGIN/fonts/NotoSerif-Bold.ttf') format('truetype');
                   font-weight: 700;
                   font-style: normal;
                 }
                 @font-face {
-                  font-family: 'Droid Serif';
-                  src: url('$ORIGIN/fonts/DroidSerif-BoldItalic.ttf') format('truetype');
+                  font-family: 'Noto Serif';
+                  src: url('$ORIGIN/fonts/NotoSerif-BoldItalic.ttf') format('truetype');
                   font-weight: 700;
                   font-style: italic;
                 }
@@ -406,6 +439,10 @@ class ChapterComposer(private val zip: ZipFile) {
                   max-width: 100% !important;
                   box-sizing: border-box !important;
                 }
+                p {
+                  margin-top: 0 !important;
+                  margin-bottom: 0.7em !important;
+                }
                 .dc-part {
                   margin: 0;
                   padding: 0;
@@ -417,15 +454,28 @@ class ChapterComposer(private val zip: ZipFile) {
                   margin: 12px auto;
                 }
                 .dc-pull-indicator {
-                  height: 0px;
+                  position: fixed;
+                  left: 50%;
+                  transform: translateX(-50%);
                   opacity: 0;
-                  overflow: hidden;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
+                  pointer-events: none;
+                  z-index: 9999;
+                  white-space: nowrap;
+                  padding: 8px 18px;
+                  border-radius: 20px;
+                  background-color: $btnBg !important;
+                  color: ${style.theme.fg} !important;
+                  border: 1px solid $btnBorder !important;
+                  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
                   font-size: 14px !important;
                   line-height: 1.4 !important;
-                  transition: height 0.1s ease-out;
+                  transition: opacity 0.12s ease-out;
+                }
+                #dc-pull-top {
+                  top: 18px;
+                }
+                #dc-pull-bottom {
+                  bottom: 18px;
                 }
                 .dc-next-wrap {
                   margin-top: 36px;

@@ -199,7 +199,9 @@ class ChapterComposerTest {
         assertTrue(css.contains("line-height: inherit !important;"))
         assertTrue(css.contains("word-spacing: 3.5px !important;"))
         assertTrue(css.contains("word-spacing: inherit !important;"))
-        assertTrue(css.contains("Droid Serif"))
-        assertTrue(css.contains("DroidSerif-Regular.ttf"))
+        assertTrue(css.contains("Noto Serif"))
+        assertTrue(css.contains("NotoSerif-Regular.ttf"))
+        assertTrue(css.contains("margin-bottom: 0.7em !important;"))
+        assertTrue(css.contains("position: fixed;"))
     }
 }

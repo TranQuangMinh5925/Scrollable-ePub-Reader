@@ -193,13 +193,12 @@ fun ChapterWebView(
                                 null,
                             )
                         } else {
-                            val progress = currentRestoreProgressProvider()
-                            if (progress > 0f && progress.isFinite()) {
-                                view.evaluateJavascript(
-                                    "if (window.dcRestore) window.dcRestore($progress);",
-                                    null,
-                                )
-                            }
+                            val rawProgress = currentRestoreProgressProvider()
+                            val progress = if (rawProgress.isFinite()) rawProgress.coerceIn(0f, 1f) else 0f
+                            view.evaluateJavascript(
+                                "if (window.dcRestore) window.dcRestore($progress); else window.scrollTo(0, 0);",
+                                null,
+                            )
                         }
                     }
                 }
@@ -209,6 +208,7 @@ fun ChapterWebView(
         update = { webView ->
             if (lastLoadedId != loadId) {
                 lastLoadedId = loadId
+                webView.scrollTo(0, 0)
                 webView.setBackgroundColor(Color.parseColor(style.theme.bg))
                 webView.loadDataWithBaseURL(
                     "${ChapterComposer.ORIGIN}/",

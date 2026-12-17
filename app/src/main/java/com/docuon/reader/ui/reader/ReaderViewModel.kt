@@ -133,10 +133,10 @@ class ReaderViewModel(
         }
     }
 
-    fun prev() {
+    fun prev(atEnd: Boolean = false) {
         val current = _state.value
         if (current.index > 0) {
-            goTo(current.index - 1, 0f)
+            goTo(current.index - 1, if (atEnd) 1f else 0f)
         }
     }
 

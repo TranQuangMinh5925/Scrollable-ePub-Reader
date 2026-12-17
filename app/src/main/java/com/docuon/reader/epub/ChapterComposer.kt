@@ -255,15 +255,55 @@ class ChapterComposer(private val zip: ZipFile) {
                   document.body.style.webkitUserSelect = locked ? 'none' : '';
                   if (nextBtn) nextBtn.style.display = locked ? 'none' : '';
                 };
+                var restoreToken = 0;
+                window.addEventListener('touchstart', function() {
+                  restoreToken += 1;
+                  restoring = false;
+                }, { passive: true });
+
                 window.dcRestore = function(frac) {
-                  if (!frac || frac <= 0) return;
+                  restoreToken += 1;
+                  var token = restoreToken;
+                  var targetFrac = (typeof frac === 'number' && isFinite(frac)) ? Math.min(1, Math.max(0, frac)) : 0;
+                  if (targetFrac <= 0) {
+                    restoring = true;
+                    window.scrollTo(0, 0);
+                    requestAnimationFrame(function() {
+                      if (token === restoreToken) window.scrollTo(0, 0);
+                      restoring = false;
+                    });
+                    return;
+                  }
                   restoring = true;
                   var apply = function() {
+                    if (token !== restoreToken) return;
                     var max = maxScroll();
-                    if (max > 0) window.scrollTo(0, Math.round(max * frac));
+                    if (targetFrac >= 0.999) {
+                      window.scrollTo(0, max);
+                    } else if (max > 0) {
+                      window.scrollTo(0, Math.round(max * targetFrac));
+                    }
                   };
                   apply();
-                  setTimeout(function() { apply(); restoring = false; }, 120);
+                  requestAnimationFrame(apply);
+                  setTimeout(apply, 100);
+                  setTimeout(apply, 280);
+                  if (targetFrac >= 0.999) {
+                    var imgs = document.querySelectorAll('img');
+                    for (var i = 0; i < imgs.length; i++) {
+                      if (!imgs[i].complete) {
+                        imgs[i].addEventListener('load', apply, { once: true });
+                      }
+                    }
+                    setTimeout(function() {
+                      apply();
+                      if (token === restoreToken) restoring = false;
+                    }, 550);
+                  } else {
+                    setTimeout(function() {
+                      if (token === restoreToken) restoring = false;
+                    }, 300);
+                  }
                 };
                 window.dcScrollToFragment = function(id) {
                   if (!id) return;

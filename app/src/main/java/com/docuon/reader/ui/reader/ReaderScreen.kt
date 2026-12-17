@@ -193,7 +193,7 @@ fun ReaderScreen(
                         }
                     },
                     onNextChapter = { viewModel.next() },
-                    onPrevChapter = { viewModel.prev() },
+                    onPrevChapter = { viewModel.prev(atEnd = true) },
                     onInternalLink = { zipPath, fragment ->
                         if (isLocked) return@ChapterWebView
                         val target = viewModel.linkToChapter(zipPath)

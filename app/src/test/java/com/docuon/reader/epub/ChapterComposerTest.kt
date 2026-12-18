@@ -204,4 +204,49 @@ class ChapterComposerTest {
         assertTrue(css.contains("margin-bottom: 0.7em !important;"))
         assertTrue(css.contains("position: fixed;"))
     }
+
+    @Test
+    fun expandsXhtmlSelfClosingHeadingAndAnchorTags() {
+        val html = composeFrom(
+            entries = mapOf(
+                "OEBPS/preface002.xhtml" to """
+                    <html xmlns="http://www.w3.org/1999/xhtml">
+                    <body>
+                      <section id="preface002">
+                        <h1 class="preface-title"/>
+                        <p class="noindent"><a id="page-1"/>Ba đốm sáng xanh thẫm xếp thành hàng.</p>
+                        <p>Đoạn thứ hai.</p>
+                      </section>
+                    </body>
+                    </html>
+                """.trimIndent(),
+            ),
+            spineItems = listOf("OEBPS/preface002.xhtml"),
+        )
+        val parsed = org.jsoup.Jsoup.parse(html)
+        val h1 = parsed.selectFirst("h1.preface-title")
+        org.junit.Assert.assertNotNull(h1)
+        org.junit.Assert.assertEquals("", h1!!.text().trim())
+        org.junit.Assert.assertTrue(h1.select("p").isEmpty())
+        val anchor = parsed.selectFirst("a#page-1")
+        org.junit.Assert.assertNotNull(anchor)
+        org.junit.Assert.assertEquals("", anchor!!.text().trim())
+    }
+
+    @Test
+    fun saoLn03EpigraphDoesNotWrapParagraphsInH1() {
+        val sao3 = java.io.File("C:/Users/tranq/Downloads/Sword Art Online/Sword Art Online/Official ver/EPUB/Sword Art Online - LN 03 (VI).epub")
+        if (!sao3.exists()) return
+        val book = EpubParser.parse(sao3)
+        val epigraph = book.chapters.find { it.title == "Đề từ" }
+        org.junit.Assert.assertNotNull("Đề từ chapter not found", epigraph)
+        val html = ZipFile(sao3).use { zip ->
+            ChapterComposer(zip).compose(epigraph!!, defaultStyle, "Chương sau")
+        }
+        val parsed = org.jsoup.Jsoup.parse(html)
+        val h1 = parsed.selectFirst("h1.preface-title")
+        org.junit.Assert.assertNotNull(h1)
+        org.junit.Assert.assertEquals("", h1!!.text().trim())
+        org.junit.Assert.assertTrue("Paragraphs must not be nested inside h1", h1.select("p").isEmpty())
+    }
 }

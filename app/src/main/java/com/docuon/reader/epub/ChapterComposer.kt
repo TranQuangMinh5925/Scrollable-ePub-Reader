@@ -1,6 +1,7 @@
 package com.docuon.reader.epub
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 import java.util.zip.ZipFile
@@ -49,7 +50,7 @@ class ChapterComposer(private val zip: ZipFile) {
                 val entry = zip.getEntry(partPath) ?: return@synchronized null
                 zip.getInputStream(entry).use { it.bufferedReader(Charsets.UTF_8).readText() }
             } ?: continue
-            val doc = Jsoup.parse(raw, "", Parser.htmlParser())
+            val doc = parsePartDocument(raw)
 
             for (link in doc.select("link[rel~=stylesheet][href]")) {
                 val href = link.attr("href").trim()
@@ -65,7 +66,7 @@ class ChapterComposer(private val zip: ZipFile) {
                 }
             }
 
-            val body = doc.body()
+            val body = doc.selectFirst("body") ?: doc.body()
             sanitizeBody(body)
             rewriteUrls(body, partPath)
             bodyParts.append("<div class=\"dc-part\">")
@@ -321,6 +322,36 @@ class ChapterComposer(private val zip: ZipFile) {
         """.trimIndent()
     }
 
+    /**
+     * EPUB spine documents are usually XHTML (XML) and may use self-closing non-void tags such as
+     * `<h1 class="preface-title"/>` or `<a id="page-1"/>`. HTML5's parser treats those as unclosed
+     * start tags, wrapping all following paragraphs inside `<h1>` or `<a>`.
+     * Parse as XML first when well-formed, then emit HTML5 syntax (`<h1></h1>`, `<a></a>`); fall
+     * back to the lenient HTML parser (after expanding non-void self-closing tags) for malformed files.
+     */
+    private fun parsePartDocument(raw: String): Document {
+        val xmlParser = Parser.xmlParser().setTrackErrors(10)
+        val xmlDoc = Jsoup.parse(raw, "", xmlParser)
+        val hasBody = xmlDoc.selectFirst("body") != null
+        if (hasBody && xmlParser.errors.isEmpty()) {
+            xmlDoc.outputSettings().syntax(Document.OutputSettings.Syntax.html)
+            return xmlDoc
+        }
+        val normalized = expandNonVoidSelfClosingTags(raw)
+        return Jsoup.parse(normalized, "", Parser.htmlParser())
+    }
+
+    private fun expandNonVoidSelfClosingTags(html: String): String {
+        return SELF_CLOSING_TAG_REGEX.replace(html) { m ->
+            val tag = m.groupValues[1]
+            if (tag.lowercase() in HTML_VOID_OR_SVG_LEAF_TAGS) {
+                m.value
+            } else {
+                "<$tag${m.groupValues[2]}></$tag>"
+            }
+        }
+    }
+
     private fun sanitizeBody(body: Element) {
         body.select("script, iframe, object, embed").remove()
         for (el in body.allElements) {
@@ -392,6 +423,14 @@ class ChapterComposer(private val zip: ZipFile) {
 
     companion object {
         const val ORIGIN = "https://appassets.androidplatform.net"
+
+        private val SELF_CLOSING_TAG_REGEX =
+            Regex("""<([A-Za-z][A-Za-z0-9:-]*)(\s[^>]*?)?\s*/>""")
+
+        private val HTML_VOID_OR_SVG_LEAF_TAGS = setOf(
+            "area", "base", "br", "col", "embed", "hr", "img", "input",
+            "link", "meta", "param", "source", "track", "wbr", "image",
+        )
 
         fun styleCss(style: ReaderStyle): String {
             val btnBg = when (style.theme) {

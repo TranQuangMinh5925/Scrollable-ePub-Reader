@@ -24,6 +24,7 @@ data class ReaderStyle(
     val wordSpacingPx: Float = 0f,
     val font: ReaderFont = ReaderFont.TIMES_NEW_ROMAN,
     val theme: ReaderTheme = ReaderTheme.LIGHT,
+    val justifyText: Boolean = false,
 )
 
 class ChapterComposer(private val zip: ZipFile) {
@@ -522,6 +523,12 @@ class ChapterComposer(private val zip: ZipFile) {
                   margin-top: 0 !important;
                   margin-bottom: 0.7em !important;
                 }
+                ${if (style.justifyText) """
+                p, li, blockquote {
+                  text-align: justify !important;
+                  text-justify: inter-word;
+                }
+                """.trimIndent() else ""}
                 .dc-part {
                   margin: 0;
                   padding: 0;

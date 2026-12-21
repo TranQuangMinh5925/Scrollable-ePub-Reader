@@ -27,6 +27,7 @@ class SettingsStore(ctx: Context) {
             .putFloat(KEY_WORD_SPACING, clamped.wordSpacingPx)
             .putString(KEY_FONT, clamped.font.name)
             .putString(KEY_THEME, clamped.theme.name)
+            .putBoolean(KEY_JUSTIFY_TEXT, clamped.justifyText)
             .apply()
     }
 
@@ -38,12 +39,14 @@ class SettingsStore(ctx: Context) {
         val font = ReaderFont.entries.firstOrNull { it.name == fontName } ?: ReaderFont.TIMES_NEW_ROMAN
         val themeName = prefs.getString(KEY_THEME, ReaderTheme.LIGHT.name)
         val theme = ReaderTheme.entries.firstOrNull { it.name == themeName } ?: ReaderTheme.LIGHT
+        val justify = prefs.getBoolean(KEY_JUSTIFY_TEXT, false)
         return ReaderStyle(
             fontSizePx = size,
             lineHeight = lh,
             wordSpacingPx = ws,
             font = font,
             theme = theme,
+            justifyText = justify,
         )
     }
 
@@ -54,6 +57,7 @@ class SettingsStore(ctx: Context) {
         private const val KEY_WORD_SPACING = "word_spacing_px"
         private const val KEY_FONT = "font_family"
         private const val KEY_THEME = "theme"
+        private const val KEY_JUSTIFY_TEXT = "justify_text"
 
         const val DEFAULT_FONT_SIZE = 19
         const val MIN_FONT_SIZE = 14

@@ -249,4 +249,13 @@ class ChapterComposerTest {
         org.junit.Assert.assertEquals("", h1!!.text().trim())
         org.junit.Assert.assertTrue("Paragraphs must not be nested inside h1", h1.select("p").isEmpty())
     }
+
+    @Test
+    fun justifyTextToggleAddsAndRemovesJustifyCss() {
+        val offCss = ChapterComposer.styleCss(defaultStyle.copy(justifyText = false))
+        assertFalse(offCss.contains("text-align: justify"))
+
+        val onCss = ChapterComposer.styleCss(defaultStyle.copy(justifyText = true))
+        assertTrue(onCss.contains("text-align: justify !important;"))
+    }
 }

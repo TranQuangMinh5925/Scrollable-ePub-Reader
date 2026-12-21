@@ -38,6 +38,7 @@
     <string name="font_size_label">Cỡ chữ</string>
     <string name="line_height_label">Giãn dòng</string>
     <string name="word_spacing_label">Khoảng cách từ</string>
+    <string name="justify_text_label">Căn đều văn bản</string>
     <string name="theme_label">Màu nền</string>
     <string name="theme_light">Sáng</string>
     <string name="theme_sepia">Sepia</string>

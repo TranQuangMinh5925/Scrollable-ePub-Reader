@@ -14,6 +14,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -138,6 +139,20 @@ fun SettingsSheet(
                 valueRange = SettingsStore.MIN_WORD_SPACING..SettingsStore.MAX_WORD_SPACING,
                 steps = 19,
             )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = stringResource(R.string.justify_text_label))
+                Switch(
+                    checked = style.justifyText,
+                    onCheckedChange = { onStyleChange(style.copy(justifyText = it)) },
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
             Text(text = stringResource(R.string.theme_label))

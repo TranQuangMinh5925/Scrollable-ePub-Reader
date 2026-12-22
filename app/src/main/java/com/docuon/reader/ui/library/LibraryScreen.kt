@@ -27,11 +27,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,9 +74,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.docuon.reader.R
 import com.docuon.reader.data.BookEntry
+import com.docuon.reader.data.BookSortOrder
 import com.docuon.reader.data.FolderEntry
+import com.docuon.reader.data.NaturalSort
 import com.docuon.reader.ui.AppViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -79,8 +89,11 @@ fun LibraryScreen(
     viewModel: AppViewModel,
     onOpenBook: (String) -> Unit,
 ) {
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
     val books by viewModel.books.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -98,6 +111,7 @@ fun LibraryScreen(
         currentFolderId = null
     }
 
+    var showSortMenu by remember { mutableStateOf(false) }
     var showCreateFolder by remember { mutableStateOf(false) }
     var folderMenuTarget by remember { mutableStateOf<FolderEntry?>(null) }
     var renameFolderTarget by remember { mutableStateOf<FolderEntry?>(null) }
@@ -108,9 +122,23 @@ fun LibraryScreen(
     var deleteBookTarget by remember { mutableStateOf<BookEntry?>(null) }
 
     val importErrorText = stringResource(R.string.import_error)
+    val markedFinishedText = stringResource(R.string.marked_finished_toast)
     LaunchedEffect(Unit) {
         viewModel.importErrors.collect {
             snackbarHostState.showSnackbar(importErrorText)
+        }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.folderImportResults.collect { res ->
+            val msg = when {
+                res.importedCount == 0 && res.failedCount == 0 ->
+                    resources.getString(R.string.import_folder_empty)
+                res.failedCount > 0 ->
+                    resources.getString(R.string.import_folder_partial, res.importedCount, res.failedCount)
+                else ->
+                    resources.getString(R.string.import_folder_success, res.importedCount)
+            }
+            snackbarHostState.showSnackbar(msg)
         }
     }
 
@@ -124,8 +152,23 @@ fun LibraryScreen(
         }
     }
 
-    val visibleBooks = remember(books, currentFolderId) {
-        books.filter { it.folderId == currentFolderId }
+    val openFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.importFolder(treeUri, targetFolderId = currentFolderId) { result ->
+                if (result.importedCount > 0 && result.folderId != null && currentFolderId == null) {
+                    currentFolderId = result.folderId
+                }
+            }
+        }
+    }
+
+    val visibleBooks = remember(books, currentFolderId, sortOrder) {
+        NaturalSort.sortBooks(
+            books.filter { it.folderId == currentFolderId },
+            sortOrder,
+        )
     }
     val bookCountByFolder = remember(books) {
         books.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
@@ -152,6 +195,58 @@ fun LibraryScreen(
                     )
                 },
                 actions = {
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = stringResource(R.string.sort_desc),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                        ) {
+                            val options = listOf(
+                                BookSortOrder.RECENT to R.string.sort_recent,
+                                BookSortOrder.TITLE_ASC to R.string.sort_title_asc,
+                                BookSortOrder.TITLE_DESC to R.string.sort_title_desc,
+                                BookSortOrder.ADDED_DESC to R.string.sort_added_desc,
+                                BookSortOrder.ADDED_ASC to R.string.sort_added_asc,
+                            )
+                            options.forEach { (order, labelRes) ->
+                                DropdownMenuItem(
+                                    text = { Text(text = stringResource(labelRes)) },
+                                    trailingIcon = if (sortOrder == order) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        viewModel.setSortOrder(order)
+                                        showSortMenu = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (!isImporting) openFolderLauncher.launch(null)
+                        },
+                        enabled = !isImporting,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DriveFolderUpload,
+                            contentDescription = stringResource(R.string.import_folder_desc),
+                        )
+                    }
+
                     if (currentFolder == null) {
                         IconButton(onClick = { showCreateFolder = true }) {
                             Icon(
@@ -345,6 +440,21 @@ fun LibraryScreen(
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.mark_finished_action),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.markFinished(bMenu.id)
+                                bookMenuTarget = null
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(markedFinishedText)
+                                }
+                            }
+                            .padding(vertical = 12.dp),
+                    )
+                    HorizontalDivider()
                     if (folders.isNotEmpty()) {
                         Text(
                             text = stringResource(R.string.move_to_folder),

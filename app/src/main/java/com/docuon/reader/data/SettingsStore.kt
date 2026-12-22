@@ -14,6 +14,19 @@ class SettingsStore(ctx: Context) {
     private val _style = MutableStateFlow(read())
     val style: StateFlow<ReaderStyle> = _style.asStateFlow()
 
+    private val _sortOrder = MutableStateFlow(readSortOrder())
+    val sortOrder: StateFlow<BookSortOrder> = _sortOrder.asStateFlow()
+
+    fun updateSortOrder(order: BookSortOrder) {
+        _sortOrder.value = order
+        prefs.edit().putString(KEY_SORT_ORDER, order.name).apply()
+    }
+
+    private fun readSortOrder(): BookSortOrder {
+        val raw = prefs.getString(KEY_SORT_ORDER, BookSortOrder.RECENT.name)
+        return BookSortOrder.entries.firstOrNull { it.name == raw } ?: BookSortOrder.RECENT
+    }
+
     fun update(s: ReaderStyle) {
         val clamped = s.copy(
             fontSizePx = s.fontSizePx.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE),
@@ -58,6 +71,7 @@ class SettingsStore(ctx: Context) {
         private const val KEY_FONT = "font_family"
         private const val KEY_THEME = "theme"
         private const val KEY_JUSTIFY_TEXT = "justify_text"
+        private const val KEY_SORT_ORDER = "book_sort_order"
 
         const val DEFAULT_FONT_SIZE = 19
         const val MIN_FONT_SIZE = 14

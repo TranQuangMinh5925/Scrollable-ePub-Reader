@@ -86,4 +86,39 @@ class LibraryStoreTest {
         assertTrue(reloaded.folders.value.isEmpty())
         assertEquals(null, reloaded.get("a")!!.folderId)
     }
+
+    @Test
+    fun markFinishedResetsChapterAndProgress() {
+        val file = tmp.newFile("library_finish_test.json")
+        val store = LibraryStore(file)
+        store.upsert(entry("a", 10L))
+        store.saveProgress("a", chapter = 12, progress = 0.85f)
+
+        store.markFinished("a")
+
+        val reloaded = LibraryStore(file).get("a")!!
+        assertEquals(0, reloaded.chapterIndex)
+        assertEquals(0f, reloaded.progress, 0.0001f)
+    }
+
+    @Test
+    fun naturalSortOrdersVolumeNumbersCorrectly() {
+        val list = listOf(
+            entry("10", 10L).copy(title = "SAO Tập 10", addedAt = 1L),
+            entry("2", 20L).copy(title = "SAO Tập 2", addedAt = 3L),
+            entry("1", 30L).copy(title = "SAO Tập 1", addedAt = 2L),
+        )
+        assertEquals(
+            listOf("SAO Tập 1", "SAO Tập 2", "SAO Tập 10"),
+            NaturalSort.sortBooks(list, BookSortOrder.TITLE_ASC).map { it.title },
+        )
+        assertEquals(
+            listOf("SAO Tập 10", "SAO Tập 2", "SAO Tập 1"),
+            NaturalSort.sortBooks(list, BookSortOrder.TITLE_DESC).map { it.title },
+        )
+        assertEquals(
+            listOf("SAO Tập 2", "SAO Tập 1", "SAO Tập 10"),
+            NaturalSort.sortBooks(list, BookSortOrder.ADDED_DESC).map { it.title },
+        )
+    }
 }

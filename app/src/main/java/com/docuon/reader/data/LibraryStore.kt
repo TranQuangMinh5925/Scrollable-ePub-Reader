@@ -90,6 +90,10 @@ class LibraryStore(private val file: File) {
         }
     }
 
+    fun markFinished(id: String) {
+        saveProgress(id, chapter = 0, progress = 0f)
+    }
+
     fun createFolder(name: String, now: Long = System.currentTimeMillis()): FolderEntry {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "Tên thư mục không được trống" }

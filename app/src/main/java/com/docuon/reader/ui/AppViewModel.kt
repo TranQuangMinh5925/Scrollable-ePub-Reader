@@ -8,7 +8,9 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.docuon.reader.DocCuonApp
 import com.docuon.reader.data.BookEntry
+import com.docuon.reader.data.BookSortOrder
 import com.docuon.reader.data.FolderEntry
+import com.docuon.reader.data.FolderImportResult
 import com.docuon.reader.epub.EpubException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,6 +26,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val docApp = app as DocCuonApp
     val books: StateFlow<List<BookEntry>> = docApp.libraryStore.books
     val folders: StateFlow<List<FolderEntry>> = docApp.libraryStore.folders
+    val sortOrder: StateFlow<BookSortOrder> = docApp.settingsStore.sortOrder
 
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
@@ -31,12 +34,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _importErrors = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val importErrors: SharedFlow<Unit> = _importErrors.asSharedFlow()
 
+    private val _folderImportResults = MutableSharedFlow<FolderImportResult>(extraBufferCapacity = 1)
+    val folderImportResults: SharedFlow<FolderImportResult> = _folderImportResults.asSharedFlow()
+
     val readerViewModelStoreOwner: ViewModelStoreOwner = object : ViewModelStoreOwner {
         override val viewModelStore: ViewModelStore = ViewModelStore()
     }
 
     fun clearReader() {
         readerViewModelStoreOwner.viewModelStore.clear()
+    }
+
+    fun setSortOrder(order: BookSortOrder) {
+        docApp.settingsStore.updateSortOrder(order)
     }
 
     fun importBook(uri: Uri, folderId: String? = null, onImported: (BookEntry) -> Unit) {
@@ -56,6 +66,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun importFolder(treeUri: Uri, targetFolderId: String? = null, onDone: (FolderImportResult) -> Unit = {}) {
+        if (_isImporting.value) return
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val result = docApp.bookImporter.importFolder(treeUri, targetFolderId)
+                _folderImportResults.tryEmit(result)
+                onDone(result)
+            } catch (_: Exception) {
+                _importErrors.tryEmit(Unit)
+            } finally {
+                _isImporting.value = false
+            }
+        }
+    }
+
     fun deleteBook(entry: BookEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             docApp.bookImporter.delete(entry)
@@ -65,6 +91,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun markOpened(bookId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             docApp.libraryStore.touchOpened(bookId)
+        }
+    }
+
+    fun markFinished(bookId: String) {
+        clearReader()
+        viewModelScope.launch(Dispatchers.IO) {
+            docApp.libraryStore.markFinished(bookId)
         }
     }
 

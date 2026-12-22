@@ -2,6 +2,7 @@ package com.docuon.reader.data
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.docuon.reader.epub.EpubException
 import com.docuon.reader.epub.EpubParser
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,12 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+
+data class FolderImportResult(
+    val importedCount: Int,
+    val failedCount: Int,
+    val folderId: String?,
+)
 
 class BookImporter(
     private val ctx: Context,
@@ -77,6 +84,87 @@ class BookImporter(
             throw EpubException("Không mở được file EPUB", e)
         } finally {
             if (tempFile.exists()) tempFile.delete()
+        }
+    }
+
+    suspend fun importFolder(treeUri: Uri, targetFolderId: String? = null): FolderImportResult =
+        withContext(Dispatchers.IO) {
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val epubUris = mutableListOf<Pair<String, Uri>>()
+            collectEpubsRecursively(treeUri, rootDocId, epubUris)
+
+            if (epubUris.isEmpty()) {
+                return@withContext FolderImportResult(0, 0, targetFolderId)
+            }
+
+            // Sort naturally so volumes are added in natural order
+            epubUris.sortWith { a, b -> NaturalSort.compare(a.first, b.first) }
+
+            val resolvedFolderId = targetFolderId ?: run {
+                val folderName = queryDisplayName(treeUri, rootDocId)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "Thư mục mới"
+                val existingFolder = store.folders.value.firstOrNull {
+                    it.name.equals(folderName, ignoreCase = true)
+                }
+                existingFolder?.id ?: store.createFolder(folderName).id
+            }
+
+            var imported = 0
+            var failed = 0
+            for ((_, docUri) in epubUris) {
+                try {
+                    import(docUri, folderId = resolvedFolderId)
+                    imported++
+                } catch (_: Exception) {
+                    failed++
+                }
+            }
+            FolderImportResult(imported, failed, resolvedFolderId)
+        }
+
+    private fun collectEpubsRecursively(
+        treeUri: Uri,
+        parentDocId: String,
+        out: MutableList<Pair<String, Uri>>,
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        ctx.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    collectEpubsRecursively(treeUri, docId, out)
+                } else if (
+                    name.endsWith(".epub", ignoreCase = true) ||
+                    mime.equals("application/epub+zip", ignoreCase = true)
+                ) {
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    out += name to docUri
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(treeUri: Uri, docId: String): String? {
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        return try {
+            ctx.contentResolver.query(docUri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

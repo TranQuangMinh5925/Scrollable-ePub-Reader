@@ -12,6 +12,8 @@
     <string name="sort_recent">Đọc gần đây</string>
     <string name="sort_title_asc">Tên A → Z</string>
     <string name="sort_title_desc">Tên Z → A</string>
+    <string name="sort_filename_asc">Tên file A → Z</string>
+    <string name="sort_filename_desc">Tên file Z → A</string>
     <string name="sort_added_desc">Mới thêm</string>
     <string name="sort_added_asc">Thêm cũ nhất</string>
     <string name="mark_finished_action">Đánh dấu đọc xong</string>

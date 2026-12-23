@@ -164,6 +164,9 @@ fun LibraryScreen(
         }
     }
 
+    val visibleFolders = remember(folders, books, sortOrder) {
+        NaturalSort.sortFolders(folders, books, sortOrder)
+    }
     val visibleBooks = remember(books, currentFolderId, sortOrder) {
         NaturalSort.sortBooks(
             books.filter { it.folderId == currentFolderId },
@@ -172,6 +175,11 @@ fun LibraryScreen(
     }
     val bookCountByFolder = remember(books) {
         books.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
+    }
+    val coverByFolder = remember(folders, books) {
+        folders.associate { folder ->
+            folder.id to NaturalSort.folderCoverPath(folder.id, books)
+        }
     }
 
     Scaffold(
@@ -210,6 +218,8 @@ fun LibraryScreen(
                                 BookSortOrder.RECENT to R.string.sort_recent,
                                 BookSortOrder.TITLE_ASC to R.string.sort_title_asc,
                                 BookSortOrder.TITLE_DESC to R.string.sort_title_desc,
+                                BookSortOrder.FILENAME_ASC to R.string.sort_filename_asc,
+                                BookSortOrder.FILENAME_DESC to R.string.sort_filename_desc,
                                 BookSortOrder.ADDED_DESC to R.string.sort_added_desc,
                                 BookSortOrder.ADDED_ASC to R.string.sort_added_asc,
                             )
@@ -312,10 +322,11 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (showFolders) {
-                    items(folders, key = { "folder_${it.id}" }) { folder ->
+                    items(visibleFolders, key = { "folder_${it.id}" }) { folder ->
                         FolderGridItem(
                             folder = folder,
                             bookCount = bookCountByFolder[folder.id] ?: 0,
+                            coverPath = coverByFolder[folder.id],
                             onClick = { currentFolderId = folder.id },
                             onLongClick = { folderMenuTarget = folder },
                         )
@@ -604,9 +615,16 @@ private fun FolderNameDialog(
 private fun FolderGridItem(
     folder: FolderEntry,
     bookCount: Int,
+    coverPath: String?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val coverBitmap by produceState<Bitmap?>(initialValue = null, key1 = coverPath) {
+        value = withContext(Dispatchers.IO) {
+            decodeSampledBitmap(coverPath, reqWidth = 360, reqHeight = 520)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -629,12 +647,38 @@ private fun FolderGridItem(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Folder,
-                    contentDescription = folder.name,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(56.dp),
-                )
+                val bmp = coverBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = folder.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .size(18.dp),
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = folder.name,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(56.dp),
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

@@ -28,6 +28,7 @@ data class BookEntry(
     val chapterIndex: Int = 0,
     val progress: Float = 0f,
     val folderId: String? = null,
+    val sourceFileName: String? = null,
 )
 
 class LibraryStore(private val file: File) {

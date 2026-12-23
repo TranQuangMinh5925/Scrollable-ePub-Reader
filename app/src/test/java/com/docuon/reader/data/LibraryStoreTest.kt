@@ -121,4 +121,30 @@ class LibraryStoreTest {
             NaturalSort.sortBooks(list, BookSortOrder.ADDED_DESC).map { it.title },
         )
     }
+
+    @Test
+    fun sortsFoldersAndBooksByFilenameAndFindsVolume01Cover() {
+        val f1 = FolderEntry("f1", "Bộ 10", createdAt = 100L)
+        val f2 = FolderEntry("f2", "Bộ 2", createdAt = 200L)
+        val books = listOf(
+            entry("b2", 10L).copy(title = "Fairy Dance", folderId = "f1", sourceFileName = "Volume 02.epub", coverPath = "/c/2.jpg"),
+            entry("b1", 5L).copy(title = "Aincrad", folderId = "f1", sourceFileName = "Volume 01.epub", coverPath = "/c/1.jpg"),
+            entry("b3", 50L).copy(title = "Other", folderId = "f2", sourceFileName = "Chapter 1.epub", coverPath = "/c/3.jpg"),
+        )
+
+        assertEquals(
+            listOf("f2", "f1"),
+            NaturalSort.sortFolders(listOf(f1, f2), books, BookSortOrder.TITLE_ASC).map { it.id },
+        )
+        assertEquals(
+            listOf("f2", "f1"),
+            NaturalSort.sortFolders(listOf(f1, f2), books, BookSortOrder.RECENT).map { it.id },
+        )
+        assertEquals(
+            listOf("Volume 01.epub", "Volume 02.epub"),
+            NaturalSort.sortBooks(books.filter { it.folderId == "f1" }, BookSortOrder.FILENAME_ASC).map { it.sourceFileName },
+        )
+        assertEquals("/c/1.jpg", NaturalSort.folderCoverPath("f1", books))
+        assertEquals(null, NaturalSort.folderCoverPath("f2", books))
+    }
 }

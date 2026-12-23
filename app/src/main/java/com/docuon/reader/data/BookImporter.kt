@@ -3,6 +3,7 @@ package com.docuon.reader.data
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import com.docuon.reader.epub.EpubException
 import com.docuon.reader.epub.EpubParser
 import kotlinx.coroutines.Dispatchers
@@ -22,9 +23,16 @@ class BookImporter(
     private val ctx: Context,
     private val store: LibraryStore,
 ) {
-    suspend fun import(uri: Uri, folderId: String? = null): BookEntry = withContext(Dispatchers.IO) {
+    suspend fun import(
+        uri: Uri,
+        folderId: String? = null,
+        displayName: String? = null,
+        timestampMs: Long? = null,
+    ): BookEntry = withContext(Dispatchers.IO) {
         val tempFile = File.createTempFile("import_", ".epub", ctx.cacheDir)
         try {
+            val resolvedFileName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: queryOpenableDisplayName(uri)
             val digest = MessageDigest.getInstance("SHA-1")
             val input = ctx.contentResolver.openInputStream(uri)
                 ?: throw EpubException("Không thể đọc file đã chọn")
@@ -42,12 +50,13 @@ class BookImporter(
             }
 
             val id = digest.digest().joinToString("") { "%02x".format(it) }
-            val now = System.currentTimeMillis()
+            val now = timestampMs ?: System.currentTimeMillis()
             val existing = store.get(id)
             if (existing != null && File(existing.filePath).exists()) {
                 val touched = existing.copy(
                     lastOpenedAt = now,
                     folderId = folderId ?: existing.folderId,
+                    sourceFileName = resolvedFileName ?: existing.sourceFileName,
                 )
                 store.upsert(touched)
                 return@withContext touched
@@ -75,6 +84,7 @@ class BookImporter(
                 addedAt = now,
                 lastOpenedAt = now,
                 folderId = folderId,
+                sourceFileName = resolvedFileName,
             )
             store.upsert(entry)
             entry
@@ -111,11 +121,18 @@ class BookImporter(
                 existingFolder?.id ?: store.createFolder(folderName).id
             }
 
+            val baseTime = System.currentTimeMillis()
             var imported = 0
             var failed = 0
-            for ((_, docUri) in epubUris) {
+            for ((idx, pair) in epubUris.withIndex()) {
+                val (name, docUri) = pair
                 try {
-                    import(docUri, folderId = resolvedFolderId)
+                    import(
+                        uri = docUri,
+                        folderId = resolvedFolderId,
+                        displayName = name,
+                        timestampMs = baseTime + idx,
+                    )
                     imported++
                 } catch (_: Exception) {
                     failed++
@@ -123,6 +140,17 @@ class BookImporter(
             }
             FolderImportResult(imported, failed, resolvedFolderId)
         }
+
+    private fun queryOpenableDisplayName(uri: Uri): String? {
+        return try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0)?.trim()?.takeIf { it.isNotEmpty() } else null
+                }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun collectEpubsRecursively(
         treeUri: Uri,
